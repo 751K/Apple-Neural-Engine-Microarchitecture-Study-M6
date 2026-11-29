@@ -3,13 +3,23 @@
 A three-part technical series on the Apple M6 Neural Engine (ANE), distilled from `final_report/zh.md` and `final_report/en.md`:
 
 - **Chinese (`substack/zh/`)**:
-  - [part1.md](zh/part1.md) — *Apple M6 神经网络引擎（ANE）解析（上）：算力、带宽与应用实测*
-  - [part2.md](zh/part2.md) — *Apple M6 神经网络引擎（ANE）解析（中）：内部架构、片上缓存与双引擎切分*
-  - [part3.md](zh/part3.md) — *Apple M6 神经网络引擎（ANE）解析（下）：主机调度、动态调频与功耗*
+  - [part1.md](zh/part1.md) ([paste HTML](zh/paste/part1.html) · [preview HTML](zh/preview/part1.html)) — *Apple M6 神经网络引擎（ANE）解析（上）：算力、带宽与应用实测*
+  - [part2.md](zh/part2.md) ([paste HTML](zh/paste/part2.html) · [preview HTML](zh/preview/part2.html)) — *Apple M6 神经网络引擎（ANE）解析（中）：内部架构、片上缓存与双引擎切分*
+  - [part3.md](zh/part3.md) ([paste HTML](zh/paste/part3.html) · [preview HTML](zh/preview/part3.html)) — *Apple M6 神经网络引擎（ANE）解析（下）：主机调度、动态调频与功耗*
 - **English (`substack/en/`)**:
-  - [part1.md](en/part1.md) — *Inside the Apple M6 Neural Engine (Part 1): Compute, Bandwidth, and Real-World Workloads*
-  - [part2.md](en/part2.md) — *Inside the Apple M6 Neural Engine (Part 2): Microarchitecture, On-Chip SRAM, and Dual-Engine Partitioning*
-  - [part3.md](en/part3.md) — *Inside the Apple M6 Neural Engine (Part 3): Host Scheduling, Dynamic Frequency Control, and Power*
+  - [part1.md](en/part1.md) ([paste HTML](en/paste/part1.html) · [preview HTML](en/preview/part1.html)) — *Inside the Apple M6 Neural Engine (Part 1): Compute, Bandwidth, and Real-World Workloads*
+  - [part2.md](en/part2.md) ([paste HTML](en/paste/part2.html) · [preview HTML](en/preview/part2.html)) — *Inside the Apple M6 Neural Engine (Part 2): Microarchitecture, On-Chip SRAM, and Dual-Engine Partitioning*
+  - [part3.md](en/part3.md) ([paste HTML](en/paste/part3.html) · [preview HTML](en/preview/part3.html)) — *Inside the Apple M6 Neural Engine (Part 3): Host Scheduling, Dynamic Frequency Control, and Power*
+
+## Substack Paste HTML
+
+Because Substack's editor does not accept raw Markdown, `tools/substack/build.py` renders each Markdown file into two HTML variants:
+- `substack/{zh,en}/paste/part{1..3}.html`: references GitHub raw image URLs (`https://raw.githubusercontent.com/...`) and includes a **Copy Article Body / 一键复制正文** button at the top. Open the HTML file in any browser, click the button, and paste directly into the Substack editor (Substack automatically imports the remote PNG images into its CDN).
+- `substack/{zh,en}/preview/part{1..3}.html`: references local `../../../figs/` paths for offline inspection.
+
+```bash
+python3 tools/substack/build.py
+```
 
 ## Covers
 

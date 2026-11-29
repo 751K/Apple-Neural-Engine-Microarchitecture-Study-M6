@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8"><title>Apple M6 神经网络引擎（ANE）解析（下）：主机调度、动态调频与功耗</title>
+<style>
+body { max-width: 728px; margin: 40px auto; font: 17px/1.75 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; color: #222; padding: 0 16px; }
+img { max-width: 100%; height: auto; display: block; margin: 18px auto; }
+.howto { background: #fff6d6; border: 1px solid #f0dc98; border-radius: 8px; padding: 10px 14px; font-size: 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 24px; }
+.copy-btn { background: #1f2430; color: #fff; border: none; border-radius: 6px; padding: 8px 14px; font-size: 13.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.copy-btn:hover { background: #343c4e; }
+h1 { font-size: 28px; line-height: 1.32; margin-bottom: 20px; }
+h2 { font-size: 22px; line-height: 1.38; margin-top: 36px; margin-bottom: 14px; }
+h3 { font-size: 18px; line-height: 1.42; margin-top: 26px; margin-bottom: 10px; }
+code { font-family: Menlo, Consolas, monospace; font-size: 0.88em; background: #f3f4f6; padding: 2px 5px; border-radius: 4px; }
+pre { background: #f4f4f4; padding: 12px; overflow-x: auto; border-radius: 6px; }
+pre code { background: none; padding: 0; }
+hr { border: none; border-top: 1px solid #e2e5ea; margin: 32px 0; }
+</style></head><body>
+<div class="howto">
+  <span>复制方法：点击右侧「一键复制正文」按钮（或从标题下方的正文开始手动选中复制），直接粘贴到 Substack 编辑器即可；文章标题与封面图请在 Substack 顶部单独填入。</span>
+  <button class="copy-btn" onclick="copyBody(this)">一键复制正文</button>
+</div>
+<h1>Apple M6 神经网络引擎（ANE）解析（下）：主机调度、动态调频与功耗</h1>
+<article id="article-body">
+<p>在前两篇中，我们测试了 M6 神经网络引擎（ANE）的算力、带宽与应用表现，并由外到内拆解了它的双引擎硬件架构、无指令集任务描述符（TD）前端、Q15.16 定点乘加阵列以及 2 MiB 片上 L2 的切块机制。</p>
+<p>不过，硬件架构与离线编译只是故事的一半。在实际运行中，ANE 并没有独立的操作系统，它的固件甚至不负责选择运行频率——一次推理请求何时下发、分配给哪颗引擎、运行在什么时钟档位，全部由主机侧的 macOS 内核掌控。本篇作为系列的下篇，将转向主机侧的运行时调度、CLPC 动态调频规律、扣除 CPU 簇干扰后的真实功耗分解，以及双引擎软件栈中的几处典型缺陷。</p>
+<hr>
+<h2>主机调度与单次调用耗时分解</h2>
+<p>通过对系统内核缓存（<code>kernelcache</code>）与 ANE 固件映像（RTKit 格式）的静态分析，并结合内核 <code>kdebug</code> 追踪事件（子类 <code>0x06/0x1b</code>），可以还原出一次 Core ML 推理从应用层到达 ANE 硬件的完整软件栈与三层调度结构：</p>
+<p><img src="../../../figs/zh/light/fig4-2_software.png" alt="从软件调用到硬件执行"></p>
+<p>如上图所示，模型的<strong>编译加载</strong>与<strong>运行时推理</strong>走的是两条不同的路径。</p>
+<p>在加载模型时（蓝线），Core ML 底层的 Espresso 运行时先通过 E5 分段器（Segmenter）对计算图做筛选。通过对 482 个模型分析文件（<code>analytics.mil</code>）的拟合可以看到，分段器在预估每个算子的耗时之外，会为每段 ANE 子图固定加上 <strong>0.125 ms</strong> 的启动代价、每次在 ANE 与 CPU 之间切换后端加上 <strong>0.125 ms</strong> 的切换代价，若全图最终输出落在 ANE 上再加 <strong>0.125 ms</strong>。因此，一段位于图首或图尾的子图必须比 CPU 省下至少 <strong>0.25 ms</strong>（位于图中间则需省下 <strong>0.375 ms</strong>）才会被放上 ANE；任何涉及 <code>int32</code> 张量的运算、LSTM 等循环结构以及超出硬件尺寸上限的算子，都会在这一步被直接留在 CPU 上。有趣的是，Espresso 在为 M6（<code>H18G</code>）做分派时完全沿用了 M4（<code>H16G</code>）的单算子耗时估计表，并不知道 M6 有两个引擎，因此对小算子段的筛选比 M6 的实际能力偏保守。通过筛选的 ANE 子图随后被交给后台守护进程 <code>aned</code> 派生的编译服务，编译为包含任务描述符（TD）序列的 <code>.hwx</code> 程序并按进程名缓存。</p>
+<p>而在每次执行推理时（黑线），请求<strong>不再经过 <code>aned</code> 守护进程</strong>，而是由客户端进程经 <code>AppleNeuralEngine</code> 框架直接提交给主机内核中的 ANE 驱动（<code>AppleH16ANEInterface</code>）。内核驱动在请求生命周期中扮演着核心决策者的角色：它先将客户端的逻辑优先级与 QoS 映射为固件支持的 6 级优先级，再综合两个引擎当前的排队工作量（<code>WRK</code>）、队头阻塞比例（<code>HOL</code>）、电源与节流状态（<code>CLPC</code>、<code>THROT</code>、<code>PWR</code>）以及客户端偏好计算得分，选定目标引擎以及执行单引擎（<code>nonbonded</code>）还是双引擎（<code>bonded</code>）程序变体，最后通过邮箱（Mailbox）通知 ANE 内部的 RTKit 固件处理器。</p>
+<p>固件处理器按 6 级优先级维护 8 个常规作业队列（外加 1 个供图像信号处理器 ISP 使用的专用队列），支持在高优先级任务到来时于 TD 边界抢占低优先级任务，并将仲裁后的任务填入<strong>硬件任务队列（Task Queue）</strong>。每个硬件任务队列配有 <strong>2 个槽位</strong>：一个槽位正在硬件上执行时，另一个槽位可以预先装入下一条请求，从而在硬件层面实现双缓冲无缝衔接。</p>
+<p>在硬件内部，每执行一层 TD 的固定开销不超过约 <strong>13 ns</strong>（满频下约 34 个时钟周期），且硬件任务队列本身具备双缓冲槽位；但在单线程同步调用时，每次推理仍然存在数百微秒的额外耗时。为了定位这段耗时的来源，我们利用 <code>kdebug</code> 固件事件，以 24 MHz 硬件计时器的精度把一次同步调用拆解到了各个阶段：</p>
+<p><img src="../../../figs/zh/light/fig6-1_call_timeline.png" alt="一次同步调用的时间线"></p>
+<p>上图对比了同一形状（512 通道、1×128，单 ANE）的 16 层浅网络与 384 层深网络在连续同步调用时的单次时间线（以 ANE 硬件任务结束时刻 <code>t = 0</code> 对齐）。</p>
+<p>可以看到，在任务开始之前，从内核驱动收到提交到 ANE 硬件真正开始执行，<strong>提交侧开销固定在约 30 µs</strong>（双引擎程序因需同时启动与同步两个引擎，任务外时间比单引擎多约 30 µs）。但在 ANE 硬件完成计算、抛出中断之后，从“任务结束”到“用户线程返回并提交下一次调用”的<strong>完成侧开销</strong>，在 16 层模型上只有 <strong>146 µs</strong>，到了 384 层模型上却翻倍到了 <strong>319 µs</strong>。拆开细分阶段可以发现，固件发消息、内核中断处理和完成标记三步合计始终只有 35 至 50 µs；真正明显增加的是浅沙色标出的两段主机 CPU 代码——<strong>内核驱动完成处理</strong>从 21 µs 涨到了 106 µs，<strong>用户态调用线程唤醒返回</strong>从 81 µs 涨到了 157 µs。</p>
+<p>为了判断完成侧开销的增长究竟取决于模型的层数还是单次任务的执行时长，我们设计了 A、B 两组对照卷积链：A 组是 512 通道、16 至 384 层；B 组是 1024 通道、4 至 96 层。B 组每层的计算量恰好是 A 组的 4 倍，因此在相同的总计算量和相同的 ANE 任务时长下，两组的层数相差整整 4 倍：</p>
+<p><img src="../../../figs/zh/light/fig6-2_host_overhead.png" alt="任务结束之后的主机开销与任务时长"></p>
+<p>如上图所示，尽管 A 组（蓝圈）与 B 组（橙三角）的层数相差 4 倍，两者的完成侧主机开销曲线却完全重合：只要单次 ANE 任务的执行时长不超过 <strong>约 350 µs</strong>，完成侧开销就维持在 130 至 180 µs 的低位；一旦单次任务时长跨过 350 µs，开销便随任务时长迅速爬升，并在任务时长达到 <strong>660 µs 以上</strong>时饱和在 <strong>约 320 µs</strong>。</p>
+<p>这一现象与模型层数无关，完全来自<strong>主机 CPU 的空闲睡眠深度</strong>。当开发者调用 Core ML 的同步接口时，发起调用的 CPU 线程会阻塞等待 ANE 的完成中断。如果 ANE 任务在 350 µs 以内就迅速算完，等待的 CPU 核心只处于浅度空闲，中断到来时可以立刻唤醒处理；而当 ANE 任务持续数百微秒以上时，macOS 的 CPU 空闲调度器会预测这次等待较长，将等待的 CPU 核心推入深度睡眠状态，导致中断到来时核心唤醒、驱动收尾与线程调度的时间翻倍。</p>
+<p>为了验证这一机制，我们在后台启动了 12 个最低优先级（<code>nice 20</code>）的空转进程以阻止 CPU 进入深度睡眠（图中空心菱形）：384 层模型的完成侧开销立刻从 <strong>324 µs 降回了 215 µs</strong>（其中驱动完成处理从 106 µs 降回 41 µs）。而在同步调用方式下，由于用户线程必须等上一次调用完全返回后才能发起下一次提交，固件的 2 槽位硬件队列在同步调用期间永远装不满，相邻两次 ANE 任务之间必然留出一段 <strong>约 160 至 384 µs 的主机空闲间隙</strong>。这段看似不起眼的空闲间隙，不仅浪费了时间，还会直接触发下一节要讲的内核降频。</p>
+<hr>
+<h2>时钟域与 CLPC 动态调频机制</h2>
+<p>在许多处理器的设计中（例如 Intel 的早期 NPU 或高通 DSP 侧的 DCVS），加速器的频率由片内固件自己管理。但在 Apple Silicon 上，我们在 ANE 固件中没有找到任何 NE 频率表或选档逻辑——ANE 的时钟频率完全由主机内核中的闭环性能控制器（<strong>CLPC</strong>，<code>AppleCLPC</code>）统一决策。为了给全芯片统一分配功耗预算，内核驱动每收到一个请求，都会依次向 CLPC 报告作业的提交、开始与结束，由 CLPC 的 <code>ane_job_tracking</code> 模块据此动态调整频率。</p>
+<p>M6 的 ANE 内部存在两个彼此独立的时钟域：<strong>每个引擎各自的 NE 乘加阵列时钟域</strong>，以及<strong>两个引擎共用的共享簇（PE 与 L2）时钟域</strong>。</p>
+<h3>NE 时钟域与 2.58 GHz 满载频率</h3>
+<p>在设备树的电源管理节点中，ANE0（性能域 8，<code>voltage-states8</code>）与 ANE1（性能域 29，<code>voltage-states29</code>）各有一张完全相同的 <strong>32 档频率表</strong>，频率范围从第 1 档的 804 MHz 到第 32 档的 <strong>2580 MHz</strong>。有趣的是，ANE 编译器内置的 <code>Soc2026BaseLine</code> 频率表虽然也有 32 档，且前 24 档与设备树逐字相同，但最后 8 档却偏低，最高档只写到了 <strong>2508 MHz</strong>（恰好是设备树表的第 31 档）。</p>
+<p>为了确认硬件满载时实际运行在 2580 MHz 还是 2508 MHz，由于 macOS 不提供读取 ANE 当前频率的接口，我们利用“固定计算量任务的执行时长 <code>T</code> 与频率 <code>f</code> 成反比（<code>T = C / f + D</code>）”的关系，让一个权重与激活全部驻留片上的 384 层 1×1 卷积模型在空闲 2.5 秒后连续运行 800 次，用 <code>kdebug</code> 记下升频过程中每一个任务的硬件执行时长：</p>
+<p><img src="../../../figs/zh/light/fig11-1_ramp_steps.png" alt="从空闲开始连续调用时的升频台阶"></p>
+<p>如上图左栏所示，每一个任务的硬件执行时长清晰地落在一级级离散的频率台阶上。只用两张频率表完全一致的最低 5 个台阶（852、1368、1548、1716 和 1872 MHz）拟合出总周期数 <code>C</code>（约 325 万周期）后向外推算：如果满载频率是编译器的 2508 MHz，任务时长应当为 1305.6 µs；如果满载是设备树的 2580 MHz，任务时长应当为 1269.5 µs。实测 6 轮稳定段的任务时长中位数为 <strong>1267.5 µs</strong>，反推频率为 <strong>2578 至 2584 MHz</strong>，证明 <strong>M6 的 NE 乘加阵列满载时确实运行在设备树最高档 2580 MHz</strong>（编译器性能模型所用的 2508 MHz 低估了约 3%）。</p>
+<p>从图中的升频轨迹还能读出几项关键的时间常数：首先，NE 时钟的实际工作范围是第 3 档 <strong>852 MHz</strong> 到第 32 档 <strong>2580 MHz</strong>（最低的 804 和 828 MHz 两档从未被选用）；从 852 MHz 冷起跑升至 2448 MHz 以上需要经过 69 至 85 个任务，耗时约 <strong>150 至 190 ms</strong>。其次，在室温下让双引擎模型连续满载运行 <strong>5 分钟</strong>（18 万次调用），每 10 秒窗口的耗时波动不到 0.3%，9 类硬件与软件降频计数器全程为 0，说明 <strong>M6 的 ANE 连续满载 5 分钟不会发生热降频</strong>。反过来，当推理停止后，NE 时钟在约 <strong>100 ms</strong> 内降回 852 MHz；空闲满 <strong>5.68 秒</strong>后，内核驱动触发断电计时器（<code>HWDevicePowerOffTimerTimeOut</code>），将两个 ANE 同时断电（空闲至 10.2 秒时维护计时器会短暂唤醒两个 ANE 一次以卸载空闲程序，再过 5.7 秒后彻底断电）。一旦进入断电状态，下一次推理调用就需要付出 <strong>约 50 ms 的冷启动耗时</strong>（其中约 25 ms 用于重启 RTKit 固件处理器）。</p>
+<h3>共享簇（PE）的独立调频与 GPU 干扰</h3>
+<p>与 NE 乘加阵列不同，负责逐元素运算和激活函数查表的 PE（平面引擎）并没有自己的设备树频率表。编译器内置了一张 32 档的“NE 频率到 L2/PE 频率”固定映射表（假定 PE 频率始终为 NE 频率的 0.72 至 0.85 倍，满载约为 <strong>1.812 GHz</strong>）。但当我们让卷积模型（占用 NE）与纯逐元素模型（占用 PE）从空闲状态交替启动时，却发现两者的提速过程完全不同步：卷积任务时长缩短了 3.01 倍（对应 NE 从 852 升至 2580 MHz 的 3.03 倍），而 PE 任务时长只缩短了 <strong>2.63 倍</strong>，甚至经常出现“卷积已经升到满速、PE 却还停在最低档”的时刻。</p>
+<p>核对内核 <code>AppleCLPC</code> 驱动的符号可以发现，CLPC 在两个 ANE 的 NE 性能域之外，还单独管理着一个名为 <strong><code>ANE Shared Cluster</code>（<code>aneshared</code>）</strong> 的共享性能簇——PE 与片上 L2 正是位于这个共享簇中，由 CLPC 独立调频：</p>
+<p><img src="../../../figs/zh/light/fig11-2_pe_ramp.png" alt="共享簇（PE）的调频行为"></p>
+<p>上图展示了通过 PE 任务时长与 IOReport 电压采样对齐测出的共享簇调频特性，有两点对实际应用影响很大：</p>
+<p>第一，<strong>共享簇的升频比 NE 慢得多</strong>（图 a）。冷启动后，NE（蓝线）在 150 ms 内就升到了 2 倍速度以上；而纯 PE 模型（绿线）在最低档（约 1193 µs）足足停留了 <strong>0.4 至 0.5 秒</strong>才开始提速，期间来回摆动，直到 <strong>约 0.8 秒</strong>后才稳定在满载的 466 µs。这意味着任何持续时间短于 0.5 秒的推理任务，其中的逐元素加乘、层归一化（LayerNorm）和激活查表部分，全程都只能在慢档下运行。</p>
+<p>第二，<strong>当 GPU 同时高负载访问内存时，共享簇会被反复压回最低档</strong>（图 b、c）。当我们先让 GPU 运行只读内存内核 1.5 秒、再启动 PE 模型时，PE 两次尝试提速都被迅速压回最低档，整轮测试慢了最高达 <strong>2.6 倍</strong>。图 (c) 的 SoC 电压轨采样排除了“供电电压不足”的可能：GPU 运行期间，SoC 电压域从头到尾都维持在最高档 <code>VOVD2</code>（而在 PE 单独运行时，SoC 电压反而是被 PE 的互连带宽投票推上 <code>VOVD2</code> 的）。结合 CLPC 中的互连功耗限制器（<code>fabric_power_limiter</code>）可以推断：PE 与 L2 紧邻 SoC 互连，当 GPU 占满互连功耗预算时，CLPC 会主动压低 ANE 共享簇的时钟档位，而 NE 上的卷积计算则不受影响。</p>
+<h3>CLPC 的 77% 忙碌比例目标与降频连锁反应</h3>
+<p>确定了两个时钟域的工作范围后，接下来看 CLPC 依据什么规则决定给 ANE 升频或降频。</p>
+<p>由于 CLPC 只从驱动接收每个作业的起止时间戳，它能看到的负载指标主要是 <strong>ANE 的时间利用率（忙碌比例）</strong>。为了测出 CLPC 的控制规律，我们在每次同步调用前人为插入一段固定的线程睡眠时间 <code>G</code>（从 0 逐步扫描到 3000 µs），拉长两次任务之间的空闲间隙，同时用 <code>kdebug</code> 记录稳态下每个任务的实际时长、所处频率档位和忙碌比例：</p>
+<p><img src="../../../figs/zh/light/fig12-1_utilization_target.png" alt="不同调用前睡眠时间下 ANE 的档位与忙碌比例"></p>
+<p>上图的结果揭示了一条非常清晰的闭环控制规律：</p>
+<p>当额外睡眠 <code>G</code> 在 100 µs 以内时，加上主机自身的 384 µs 固定开销，任务间总空闲约为 384 至 433 µs，此时即便 NE 跑在最高档 <strong>2580 MHz</strong>（任务时长 1267.5 µs），ANE 的忙碌比例也恰好只有 <code>1268 ÷ (1268 + 384) ≈ 77%</code>。而一旦额外睡眠 <code>G</code> 从 <strong>150 µs 增加到 400 µs</strong>（任务间总空闲从 517 µs 拉长到 1132 µs），图 (a) 中的时钟档位中位数就从 <strong>1788 MHz 一路阶梯式下调至最低档 852 MHz</strong>，使单次任务的执行时间从 1789 µs 被动拉长到 3807 µs——其结果是，图 (b) 中 <strong>ANE 的忙碌比例在 <code>G = 0</code> 到 <code>400 µs</code> 的整个区间内纹丝不动，始终被维持在 76% 至 77%</strong>（直到 <code>G = 1000 µs</code> 时频率已经降到 852 MHz 地板无法再降，忙碌比例才掉到 62%）。</p>
+<p>在更大范围的测试中（覆盖单双引擎、不同任务时长以及长达 14 ms 的空闲间隔），我们发现 <code>77%</code> 的恒定忙碌比例在每次空闲不超过约 1 ms 时普遍成立；而在毫秒级的更长空闲下，CLPC 的行为符合一个<strong>在每次作业结束时刻采样、时间常数 <code>τ ≈ 6.5 ms</code>、目标利用率约 <code>80%</code> 的指数移动平均控制器</strong>（与 Linux 内核 <code>schedutil</code> 调频器将目标设在 80% 的设计思路相似）。下图展示了睡眠间隔在 <code>1000 µs ↔ 0</code> 和 <code>200 µs ↔ 0</code> 之间周期切换时 CLPC 的动态阶跃响应：</p>
+<p><img src="../../../figs/zh/light/fig12-2_step_response.png" alt="CLPC 的阶跃响应"></p>
+<p>可以看到，在同步调用下，CLPC 升频（中位数约 143 ms 升至 2448 MHz 以上）与降频（约 138 至 167 ms 降至 852 MHz）的速度基本相当，且越接近目标利用率，调频步进越平缓。</p>
+<p>理解了 CLPC“维持 77% 忙碌比例”的机制，就能明白一条在端侧部署中极易遇到的<strong>反直觉连锁反应</strong>：<strong>主机侧的调用开销越大、任务越短，ANE 被分配的运行频率就越低</strong>。</p>
+<p>具体来说，同步调用在两次任务之间固定有 160 至 384 µs 的主机空闲。对于单次耗时 1.3 ms 以上的大任务，主机空闲占比恰好在 23% 左右，忙碌比例能达到 77%，使 ANE 绝大部分时间留在最高频（即便如此，仍有约一成任务因主机空闲抖动掉到低档，这正是上篇切换为异步调用消除空闲后，不仅双引擎满载，连单次任务平均耗时都缩短了 9% 的原因）。而对于单次耗时只有几百微秒的中小模型（或被切成很多碎段的模型），主机开销占去了总周期的 30% 乃至 50% 以上，ANE 的真实忙碌比例掉到 77% 以下；CLPC 看到利用率偏低，非但不会帮它加速，反而会主动把 ANE 的时钟降到 1 GHz 甚至 852 MHz，去把每个任务“撑慢”到填满 77% 的忙碌比例。这也是为什么在 ANE 上，减少分段调用次数和改用异步队列在途，会带来远超硬件标称算力的实际提速。</p>
+<hr>
+<h2>功耗分解与能效曲线</h2>
+<p>在摸清性能与调频规律之后，我们来看 ANE 的真实功耗与能效。要在 M6（以及 M4）上准确测量 ANE 的功率，首先必须避开一个硬件电源轨上的测量陷阱。</p>
+<h3>电源轨测量陷阱与 CPU 簇扣除</h3>
+<p>在本文测试的 M6 与 macOS 27 系统上，系统自带的 <code>powermetrics</code> 工具无法报告 ANE 功耗。转而直接读取硬件系统管理控制器（AppleSMC）公开的 59 个功率键，可以找到一条随 ANE 负载显著变化的电源轨 <strong><code>PP0b</code></strong>：它在整机空闲时读数为 <code>0.00 W</code>，在双引擎 FP16 卷积满载时升至 <code>11.3 W</code>。</p>
+<p>表面上看，<code>PP0b</code> 似乎就是 ANE 的专用电源轨。但当保持 ANE 完全空闲断电、只在 CPU 上启动空转线程时，奇怪的事情发生了：只要有 1 个线程在超大核（S 核）上空转，<code>PP0b</code> 的读数就会跳到 <strong>7.5 W</strong>；开启 2 个 S 核和 4 个 P 核空转时，<code>PP0b</code> 高达 <strong>14.4 W</strong>；而把 6 个空转线程全部限制在能效核（E 核）上时，<code>PP0b</code> 却始终保持为 <strong><code>0.0 W</code></strong>。</p>
+<p>将 <code>PP0b</code> 与 IOReport 中各 CPU 核心簇的能耗直方图逐一比对后可以确认：<strong><code>PP0b</code> 并不是 ANE 的独占电源轨，它同时为 ANE 以及 CPU 的 <code>PACC0</code> 高性能核心簇（包含 2 个 S 核与 4 个 P 核）供电</strong>（我们在 M4 上复测也确认了同样的共享关系）。因此，如果不扣除 <code>PACC0</code> 簇的功率而直接把 <code>PP0b</code> 当作 ANE 功耗，一旦测试进程在 CPU 大核上产生调度开销，测出的 ANE 功耗就会被严重虚高。这也是早期我们在高频调用小模型时曾误以为“ANE 每次调用有 1.8 mJ 固定能耗”的原因——扣除 <code>PACC0</code> 簇后可以发现，16 层小模型以每秒 3700 次高频同步调用时，ANE 自身的净功耗只有 <strong>2.08 W</strong>（每次调用固定能耗不超 <strong>0.13 mJ</strong>），而负责提交请求和唤醒等待的主机 CPU <code>PACC0</code> 簇功耗却高达 <strong>7.29 W</strong>（比空闲多出约 6 W，每次调用消耗 <strong>1.6 mJ</strong>），即<strong>高频小调用时主机 CPU 消耗的调度电能至少是 ANE 自身固定开销的 4 倍</strong>。</p>
+<p>因此，本文所有的 ANE 功率数据均采用同步采样扣除法：每秒同时读取 SMC 的 <code>PP0b</code>（以及为内存控制器和 DRAM 供电的内存电源轨 <code>PP2b + PP4b</code>、整机功率 <code>PSTR</code>）与 IOReport 的 <code>PACC0</code> 簇功耗，按 <code>ANE 净功耗 = (PP0b − PACC0) − ANE 断电时的同一差值</code> 计算得出。</p>
+<h3>分部件功耗分解与零激活省电</h3>
+<p>通过构造分别令计算阵列、权重读取、逐元素引擎饱和的基准负载，并测试不同比例的零值激活输入，我们可以把 ANE 的净功耗拆解到各个功能环节与单次操作上：</p>
+<p><img src="../../../figs/zh/light/fig13-1_power_breakdown.png" alt="ANE 功耗的分解"></p>
+<p>从上图左栏的整机功率分解与右栏的单次操作能耗中，可以读出五项核心数据：</p>
+<p>第一，<strong>单双引擎满载功耗与共用开销</strong>。在权重常驻片上的 384 层 FP16 卷积链上，单引擎满载净功耗约为 <strong>6.2 W</strong>（实测能效约 <strong>2.5 TFLOPS/W</strong>，整机功率 9.9 W），双引擎同时满载约为 <strong>10.8 W</strong>（能效升至 <strong>2.8 TFLOPS/W</strong>，整机 16.8 W）。双引擎满载比单引擎的两倍（12.4 W）少了约 <strong>1.6 W</strong>，说明只要点亮一个引擎，就有约 1.6 W 的功率花在了两个引擎共用的外围互连与共享簇上，开启第二个引擎只需额外增加约 <strong>4.6 W</strong> 的计算阵列动态功耗。</p>
+<p>第二，<strong>单次乘加的能耗</strong>。扣除 1.6 W 共用开销后，M6 每完成一次 FP16 乘加（2 FLOPs）的净能耗仅为 <strong>0.58 pJ</strong>（不扣除共用开销时，单引擎为 0.79 pJ/MAC，双引擎为 0.72 pJ/MAC）。在 W8A8 整数卷积下，扣除读权重功耗后的单次 INT8 乘加净能耗约为 <strong>0.42 pJ</strong>（补回读权重基准中的少量计算后约 0.45 pJ，不扣除任何项时为 0.59 pJ），约为 FP16 乘加能耗的 <strong>70% 至 80%</strong>。</p>
+<p>第三，<strong>数据搬运的代价远高于计算本身</strong>。在每次调用从 DRAM 流式读取 100 MB 权重的负载上，ANE 净功耗（2.19 W）与内存电源轨增量（1.83 W）合计约 4.0 W，按 96.6 GB/s 的有效读取速率折算，<strong>从 DRAM 读取 1 字节数据共消耗约 42 pJ</strong>（其中内存电源轨约 19 pJ/B，ANE 侧 DMA 约 23 pJ/B）。这意味着，从内存读取 1 个 FP16 权重（2 字节，约 84 pJ）所消耗的电能，相当于在 NE 阵列里做完 <strong>约 145 次 FP16 乘加</strong>。即便是数据完全留在片上 2 MiB L2 内部的 PE 逐元素加法和乘法，由于每个元素需要从 L2 读取两个操作数并写回一个结果，每个元素的能耗也达到了 <strong>53 pJ</strong> 和 <strong>61 pJ</strong>，约相当于 90 至 105 次 FP16 乘加。</p>
+<p>第四，<strong>零激活输入可省电 58%，但不会缩短耗时</strong>。上篇提到，ANE 的硬件跳零只针对剪枝后的稀疏权重，不跳过数值为零的激活。但在偏置设为 0 的 128 层卷积链上，当我们将输入激活从随机值（或非零常数）切换为全 0（或全 <code>−0</code>）时，虽然单次调用耗时毫厘未变（均为 690 µs），ANE 净功耗却从 <strong>5.11 W 直接降到了 2.16 W</strong>，大幅下降了 <strong>58%</strong>（单次乘加能耗从 0.82 pJ 降至 0.35 pJ；M4 上复测同样下降 58%）。进一步用掩码控制每层输入中 0 的比例（50%、75%、90%）并对比“成对对齐的 0”与“错开或随机分布的 0”，可以确认这种省电是<strong>逐元素生效</strong>的（成对与随机分布仅差 1%–4%），主要来自乘数为 0 时乘法器电路内部不发生翻转或局部时钟门控；当一整半通道成块为 0 时，由于连带省去了上游 L2 读取的翻转，还能额外再省约 0.9 W。</p>
+<h3>频率档位与单次推理能耗曲线</h3>
+<p>由于 CLPC 会在请求间隔拉长时把 ANE 降到低频档位运行，我们可以进一步对比不同频率档位下的单次推理能耗，检验低频运行对能效的实际影响。我们在同一个单引擎 FP16 卷积模型（每次推理完成 129 亿次乘加）上，扫描了每次调用前的睡眠时间（从 0 到 6400 µs），测量不同 CLPC 稳态频率档位下的每次推理总能耗：</p>
+<p><img src="../../../figs/zh/light/fig13-2_energy_vs_level.png" alt="每次推理的 ANE 能耗与调用间隔"></p>
+<p>上图给出了一个非常显著的对比：当连续调用（睡眠 0 至 100 µs）时，ANE 维持在 <strong>2580 MHz</strong> 最高档，每次调用耗时约 <strong>1.54 至 1.65 ms</strong>，ANE 功率约 <strong>6.2 W</strong>，完成一次推理需要消耗 <strong>10.1 至 10.4 mJ</strong> 的电能。</p>
+<p>而只要在两次调用之间留出 <strong>300 µs 以上</strong>的空闲，CLPC 就会把 NE 时钟降到 <strong>1032 MHz</strong> 直至最低档 <strong>852 MHz</strong>（睡眠 800 µs 及以上）。此时，虽然单次推理的执行耗时拉长到了 <strong>4.56 至 4.79 ms</strong>（比满频慢了约 2.8 倍），但 ANE 的平均功率骤降到了 <strong>0.31 至 0.71 W</strong>——算下来，<strong>完成同样一次推理消耗的 ANE 电能直接降到了 3.4 至 4.0 mJ，只有最高频档位的约三分之一（1/2.6 至 1/3.1）</strong>，单瓦特算力能效从最高档的 2.5 TFLOPS/W 跃升至 <strong>7.2 TFLOPS/W</strong>（折合每次 FP16 乘加仅 <strong>0.28 pJ</strong>）。</p>
+<p>这一曲线说明了两件事：一是 ANE 在上电但没有任务执行的小空隙里，计算阵列会立即关闭时钟，静态漏电功耗极小（实测上电空闲净功耗低于 0.05 W），因此拉长运行时间并不会累积可观的静态功耗；二是低频档位下核心供电电压的降低，带来了接近三倍的动态能效收益。对于实时性要求不高、周期性触发的端侧后台 AI 任务，让 ANE 运行在千兆赫兹左右的低频档位，才是能效最高的工作区间。</p>
+<hr>
+<h2>双引擎软件栈的几处典型缺陷</h2>
+<p>贯穿本系列三篇文章的测试可以看到，M6 与 A20 Pro 的 ANE 在硬件层面通过“复制第二颗 16 核引擎 + 升级 150 GB/s 内存带宽 + 扩充 21 种权重压缩格式”，以很小的硬件改动风险换来了翻倍的算力；但在软件层面，为了支持双引擎协同而在单引擎编译器之上新加的切分与优化步骤，目前还带着明显的不成熟痕迹。</p>
+<p>除了中篇已经分析过的“切分成本模型忽略共享读权重带宽导致按行切分零加速”以及“奇数个 L2 切块固定把多出的一块分给 ANE1 导致 11%–16% 吞吐损失”之外，我们在实验中还定位到了另外四处影响实际部署的编译器与运行时缺陷：</p>
+<p><img src="../../../figs/zh/light/fig5-4_compile_time.png" alt="编译时间随层数的变化"></p>
+<p>第一，<strong>双引擎目标下逐元素运算链的编译耗时呈超线性增长，且 Core ML 首次加载编译默认被限制在 E 核上</strong>。如上图双对数坐标所示，在编译 <code>y ← y·u + u</code> 逐元素运算链时，单引擎目标（<code>h18</code> 与 M4 的 <code>h16g</code>）的编译耗时随层数严格线性增长，每步仅需约 1.5 ms，512 层只需 <strong>0.39 秒</strong>；而切换到 M6 的双引擎目标（<code>h18g</code>）后，双引擎并行搜索步骤的复杂度退化为层数的 <strong>3.5 至 3.8 次方</strong>，512 层的编译耗时增加至 <strong>178.6 秒</strong>，比单引擎慢了 <strong>458 倍</strong>。雪上加霜的是，当应用通过 Core ML 首次加载模型触发后台编译时，负责编译的 <code>ANECompilerService</code> 继承了守护进程 <code>aned</code> 的后台自适应角色（<code>ProcessType = Adaptive</code>），无论客户端把线程 QoS 设得多高，系统内核都会把编译线程全部调度到 <strong>6 个 E 核（能效核）</strong> 上运行，使首次加载编译还要比在进程内用 S 核直接编译再慢 <strong>2.7 倍</strong>。</p>
+<p>第二，<strong>Whisper 语音编码器在双引擎空间切分时产生高达 78 GB 的隐藏交换文件，且杀掉应用后编译服务仍会写满系统盘</strong>。在加载 WhisperKit 发布的 <code>Whisper large-v3-turbo</code> 音频编码器（1.2 GB 权重，为适配 ANE 拆成了 15849 个算子、含 5120 个 <code>einsum</code>）时，同一模型在 M4 上首次编译只需 80 秒、磁盘峰值 1.3 GB；而在 M6 上，编译进行到 7 分钟时磁盘可用空间已减少了 44 GB。用调试器追踪编译进程的文件映射调用后发现，M6 双引擎专有的全局空间细化步骤（<code>TileWithGlobalRefinement → MergeConvolutions</code>）在把切碎的权重分片重新合并为大卷积时，会不断新建转换为 <code>float32</code> 的权重副本，并将其写入一个创建后立即删除目录项（Unlinked）、只分配不释放的隐藏后备文件（<code>anecompiler.swap.*</code>，由 <code>ZinIrFileBacking</code> 管理）。截层实验证实，每编译 1 层编码器就会产生约 <strong>2.4 GB</strong> 的隐藏交换文件（约为该层原始权重的 60 倍），按全模型 32 层推算共需占用 <strong>约 78 GB 磁盘空间</strong>。更危险的是，<code>ANECompilerService</code> 以 root 身份运行且没有超时或磁盘余量检查，也不监听客户端进程的退出——一旦用户在加载卡死时强行关掉应用，后台编译服务仍会继续往 <code>/Library/Caches/com.apple.aned/</code> 写入交换文件，直到把整台 Mac 的系统盘写到只剩 121 MB，进而触发系统清空所有应用的 ANE 编译缓存。</p>
+<p>第三，<strong>深层卷积链在 387 层因双引擎递归栈溢出崩溃，并引发加载永久挂起或静默退回 CPU</strong>。在 64 通道、宽 1024 的 1×1 卷积链上，M4 可以正常编译并运行 448 层以上；而 M6 的双引擎编译器在搜寻注意力并行分支（<code>FindIntraANEParallelism</code>）时采用了对每一层递归一次的实现，正好在 <strong>第 387 层</strong> 耗尽线程栈空间触发 <code>SIGBUS</code> 崩溃。当后台编译服务因此崩溃时，通过 Core ML 加载 387 层或 392 层模型的进程会永久挂起，并连带阻塞系统中所有其他进程的 ANE 模型加载（只能重启 <code>aned</code> 恢复）；而加载 388 层及以上的模型则会不报任何错误地静默退回 CPU 执行，单次耗时从 0.3 ms 变成 27 至 70 ms，慢了 100 倍以上。</p>
+<p>第四，<strong>单进程多线程同步调用同一模型会被串行化</strong>。如上篇所测，在同一个进程内开启多个 CPU 线程同步调用同一个 <code>MLModel</code>（即便每个线程各自加载一份实例），所有请求都会在同步调用路径上被串行化，始终只使用 ANE0，合计吞吐维持 1.0 倍；只有改用异步回调接口（<code>predictionFromFeatures:completionHandler:</code>）保持 2 个以上请求在途，或使用多个独立进程，驱动才会把请求分发到两个引擎上并行执行。（此外，M6 在运行单张输入的 ResNet-50 时，双引擎切分后的 top-1 分类结果与 GPU 存在 5.9% 的不一致，而批量 16 张以及 M4 上的结果则完全一致，这一数值偏差的具体层来源仍有待后续排查。）</p>
+<hr>
+<h2>总结</h2>
+<p>回顾本系列三篇文章的测试与分析，我们可以从硬件演进与系统协同两个维度，给 Apple M6 的神经网络引擎（ANE）画出一幅完整的画像。</p>
+<p>从 M1 到 M6 的代际演进来看，苹果在 ANE 上走的是一条非常明确的<strong>“核心稳定、外围扩展”</strong>路线。自 M1 以来，单个 16 核引擎的内部微架构几乎没有发生过结构性变动：无指令集的任务描述符（TD）流水线、每核每周期 256 次 FP16 / 512 次 INT8 的乘加阵列、32 位 Q15.16 定点累加器、33 点线性插值激活查找表，以及每核 64 KiB 权重缓冲与每引擎 2 MiB（64 bank）片上 L2，这一整套经过验证的计算与片上存储核心被跨代沿用至今。历代性能的增长全部来自核心之外：将满载时钟从 M1 的约 1.14 GHz 逐步拉高到 M6 的 2.58 GHz，将 Kernel DMA 的读权重带宽从 51 GB/s 扩展到约 150 GB/s，将硬件原生支持的权重压缩与稀疏格式从 7 种扩充到 21 种，并在 A20 Pro 与 M6 上通过在同一裸片上复制第二套 16 核引擎，将直接卷积理论峰值推高到了 42.3 TFLOPS（FP16）与 84.5 TOPS（INT8），配合硬件 Winograd 在 3×3 卷积上达到单引擎 31.0 TFLOPS / 62.1 TOPS 的吞吐。</p>
+<p>而在系统架构上，ANE 的设计体现了一种彻底的<strong>软硬件职责分离</strong>：硬件本身被精简为一台不带指令解码器、不带分支跳转、甚至不自己管频率的纯数据流状态机，从而把单次 FP16 乘加的净能耗压低到 0.58 pJ（低频档下更是低至 0.28 pJ、7.2 TFLOPS/W），在所有实测任务中都展现出显著高于同芯片 GPU 的整机能效；作为代价，原本由硬件承担的控制复杂度被一分为二，前半段交给了<strong>离线编译器</strong>（负责算子筛选、L2 深度优先切块、寄存器打包与双引擎空间/通道切分），后半段交给了<strong>主机内核</strong>（负责请求分发、跨引擎队列仲裁与 CLPC 基于 77% 利用率目标的动态调频）。</p>
+<p>正是这种高度依赖编译器与主机调度的特性，决定了 ANE 的实际表现不能仅凭一个标称峰值算力来衡量。当计算密集、中间激活驻留 2 MiB 片上 L2（约 243 GB/s）且请求连续在途时，双引擎可以发挥出 96% 的扩展效率，并在 4B 规模的 4-bit 端侧大模型上以 2 W 左右的芯片净功耗跑出 45 至 60 词元/秒的交互速度；但一旦落入 35 至 40 GB/s 的激活 DRAM 搬运瓶颈、双引擎共享 150 GB/s 权重总线的争用、奇数切块向 ANE1 偏斜的负载不均，或是被数百微秒的主机同步调用开销拉低利用率触发 CLPC 降频，硬件翻倍的算力就会在软件与调度环节被迅速稀释。对于迈入双引擎时代的 Apple Silicon 而言，硬件底盘已经足够扎实，后续能否补齐双引擎编译器的成本模型与编译效率短板，将是决定这颗 32 核加速器上限的关键。</p>
+<hr>
+<p><em>完整技术报告、实验工具与原始数据：<a href="https://github.com/751K/Apple-Neural-Engine-Microarchitecture-Study-M6">https://github.com/751K/Apple-Neural-Engine-Microarchitecture-Study-M6</a></em></p>
+</article>
+<script>
+function copyBody(btn) {
+  const el = document.getElementById('article-body');
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  document.execCommand('copy');
+  const old = btn.textContent;
+  btn.textContent = "\u5df2\u590d\u5236\u6b63\u6587\uff01\u53ef\u76f4\u63a5\u53bb Substack \u7c98\u8d34";
+  setTimeout(() => { btn.textContent = old; }, 2500);
+}
+</script>
+</body></html>

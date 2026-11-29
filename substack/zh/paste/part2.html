@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8"><title>Apple M6 神经网络引擎（ANE）解析（中）：内部架构、片上缓存与双引擎切分</title>
+<style>
+body { max-width: 728px; margin: 40px auto; font: 17px/1.75 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; color: #222; padding: 0 16px; }
+img { max-width: 100%; height: auto; display: block; margin: 18px auto; }
+.howto { background: #fff6d6; border: 1px solid #f0dc98; border-radius: 8px; padding: 10px 14px; font-size: 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 24px; }
+.copy-btn { background: #1f2430; color: #fff; border: none; border-radius: 6px; padding: 8px 14px; font-size: 13.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.copy-btn:hover { background: #343c4e; }
+h1 { font-size: 28px; line-height: 1.32; margin-bottom: 20px; }
+h2 { font-size: 22px; line-height: 1.38; margin-top: 36px; margin-bottom: 14px; }
+h3 { font-size: 18px; line-height: 1.42; margin-top: 26px; margin-bottom: 10px; }
+code { font-family: Menlo, Consolas, monospace; font-size: 0.88em; background: #f3f4f6; padding: 2px 5px; border-radius: 4px; }
+pre { background: #f4f4f4; padding: 12px; overflow-x: auto; border-radius: 6px; }
+pre code { background: none; padding: 0; }
+hr { border: none; border-top: 1px solid #e2e5ea; margin: 32px 0; }
+</style></head><body>
+<div class="howto">
+  <span>复制方法：点击右侧「一键复制正文」按钮（或从标题下方的正文开始手动选中复制），直接粘贴到 Substack 编辑器即可；文章标题与封面图请在 Substack 顶部单独填入。</span>
+  <button class="copy-btn" onclick="copyBody(this)">一键复制正文</button>
+</div>
+<h1>Apple M6 神经网络引擎（ANE）解析（中）：内部架构、片上缓存与双引擎切分</h1>
+<article id="article-body">
+<p>在上篇中，我们测试了 M6 神经网络引擎（ANE）的卷积算力、硬件 Winograd 与稀疏加速、权重与激活的读写带宽，以及在实际应用中的表现。测试过程中出现了几个现象：比如只量化权重（W8）不提高计算峰值，空间尺寸较小时算力利用率明显下降，中间张量高达 16 MB 的深层卷积链在计时上却完全看不到超出片上缓存的拐点，以及双引擎在特定宽度或读权重受限层上会出现掉速甚至零加速。</p>
+<p>要解释这些现象背后的硬件原因，需要进入 ANE 的内部。本篇按照<strong>“整体结构与前端 → 计算核心 → 片上存储 → 双引擎扩展”</strong>的顺序，由外到内拆解这颗加速器的微体系结构。</p>
+<h2>整体结构与无指令集前端</h2>
+<p>从 M1（A14）到 M5，苹果在主流芯片上的 ANE 一直维持单引擎 16 核的规模（Ultra 系列通过两块 Max 裸片拼接获得两套引擎）。到了 A20 Pro 与 M6 这一代，苹果第一次在单块裸片上把规格扩充到了 32 核。</p>
+<p>从系统设备树（IORegistry）与编译器内置的硬件参数表（HAL）可以看到，M6 并没有把单个引擎的计算阵列加宽到 32 核，而是在同一块裸片（<code>die-id = 0</code>）上并列集成了两个结构完全相同的 16 核引擎——<code>ane@19600000</code>（ANE0）与 <code>ane1@81600000</code>（ANE1）。每个引擎各自配有一颗运行 RTKit 实时固件的协处理器、独立的电源门控开关以及独立的 32 档时钟域；与此同时，两个引擎共用同一个地址翻译单元（<code>dart-ane</code>），并共享整机 170.5 GB/s 的 8 通道 LPDDR5X 内存。完整复制整套 16 核引擎的做法，让单引擎内部的时序、数据通路与基础编译优化得以直接沿用前代，而将跨引擎协同的复杂度交给了编译器与驱动。</p>
+<p><img src="https://raw.githubusercontent.com/751K/Apple-Neural-Engine-Microarchitecture-Study-M6/main/figs/zh/light/fig4-1_hardware.png" alt="M6 ANE 的硬件结构"></p>
+<p>上图展示了单个 ANE 引擎的内部组成与数据流向。引擎内部的数据通路围绕着物理隔离的<strong>权重</strong>与<strong>激活</strong>两条路径展开：深红色的权重通路是只读的，模型权重由 <strong>Kernel DMA</strong> 从 DRAM 直接读入 16 个计算核（NE）各自内部的 <strong>64 KiB 权重缓冲</strong>，中途不经过片上 L2 缓存，在 Core ML 的默认路径下也不经过 16 MiB 的系统级缓存（SLC），两个引擎共享约 150 GB/s 的读权重带宽；橙色的激活通路则是读写的，特征图由 <strong>Tile DMA</strong> 在 DRAM 与片上 <strong>2 MiB L2 缓存</strong>之间搬运（每引擎读写总带宽约 35 至 40 GB/s）。驻留在 L2 中的激活张量随后被送入两类计算核心：16 个 <strong>NE</strong> 组成的乘加阵列负责卷积与矩阵乘法，结果写回 L2；独立的 <strong>PE（平面引擎，Planar Engine）</strong> 负责逐元素运算、池化与激活函数查表；此外，gather 与词表嵌入（embedding）类算子会借用一组纹理采样单元完成索引读取。</p>
+<p>在硬件前端的控制方式上，传统的 CPU、GPU 乃至高通 Hexagon 这类数字信号处理器都配有程序计数器（PC）、取指与指令解码单元，执行的是带有循环和条件跳转的指令流。而如果解析 ANE 编译器输出的 <code>.hwx</code> 二进制文件（一种专用的 Mach-O 格式），会发现里面既没有机器指令，也没有循环或与数据相关的条件分支——ANE 是一台由静态<strong>任务描述符（Task Descriptor，TD）</strong>驱动的状态配置引擎。</p>
+<p><img src="https://raw.githubusercontent.com/751K/Apple-Neural-Engine-Microarchitecture-Study-M6/main/figs/zh/light/fig5-2_td_format.png" alt="TD 的结构（v24 布局）"></p>
+<p>如上图所示，编译器把神经网络中的每一层（或“卷积 + 偏置 + 激活”融合层）翻译为一个或多个 TD。在 M6 所用的 <code>v24</code> 布局中，每个 TD 实际上是一串打包好的<strong>硬件寄存器写入序列</strong>。它以固定 12 个 32 位字（48 字节）的任务头开头，记录了任务编号（<code>tid</code>）、描述符总字数（<code>TaskSize</code>）、编译器预估的微秒级耗时（<code>exe_cycles</code>），以及控制固件在任务首尾抛出中断和日志的事件掩码。</p>
+<p>任务头之后紧跟着三类带 32 位包头的寄存器写入包：<strong>连续写包</strong>（指定起始寄存器地址与连续写入的字数）、<strong>16 位掩码写包</strong>（指定基址寄存器，并用 16 位位掩码挑出后续需要更新的寄存器，省去未改动的配置）以及位于末尾的<strong>地址包</strong>（携带基址寄存器编号 BAR，用于在运行时填入权重、最多两路输入激活 <code>Src1/Src2</code> 和一路输出激活 <code>Dst</code> 的内存地址偏移）。</p>
+<p>如果把一个 TD 写入的所有寄存器按地址排序，它们的顺序恰好对应数据在硬件中的流向：从公共张量形状开始，依次配置输入 Tile DMA、纹理与 gather 单元、L2 源与环形缓冲、PE、NE，最后是输出 Tile DMA。换句话说，苹果把传统处理器的指令解码器搬到了离线编译器里：硬件任务队列每次读入一个 TD，只需按照包头把寄存器值依次分发到各功能部件的配置锁存器中，整条数据流水线便自动完成该层的计算。</p>
+<h2>计算核心：NE 乘加阵列与 PE 平面引擎</h2>
+<p>数据进入片上之后，由 NE 乘加阵列和 PE 平面引擎两块计算核心分工处理。它们在内部并行粒度与数值精度上有着完全不同的设计。</p>
+<h3>NE 乘加阵列的内部组织</h3>
+<p>上篇测得，每个 NE 在每个时钟周期可以完成 256 次 FP16 乘加或 512 次 INT8 乘加。关于这 256 个乘加器在张量各个维度上的映射方式，早先的一种常见推测是每个 NE 每周期并行处理“16 个输入通道 × 16 个输出通道”，或者固定的“16 个输出通道 × 16 个空间像素”。</p>
+<p>为了查明真实的物理组织，我们一面提取编译器内部性能模型对逐个 TD 的周期数估算，一面在硬件上固定 512 个输出通道，逐点扫描空间像素数 <code>P</code>、二维块宽高以及输入通道数 <code>c</code> 的实际每层耗时。两组证据吻合地指向了另一种结构：<strong>每个 NE 在每个时钟周期只处理 1 个输入通道，同时并行计算 256 个“输出通道 × 空间像素”的组合</strong>（如图 4-1 右侧所示：每周期取 1 个输入通道的激活沿列广播，取权重缓冲中对应的一列沿行广播；在 INT8 模式下，每个累加器同时打包计算 2 个输出通道，因此吞吐翻倍为 512 次乘加）。</p>
+<p>这 256 个并行位置在输出通道和空间像素之间的分配是随特征图尺寸动态调整的（例如 <code>8 个输出通道 × 32 个像素</code>、<code>4 × 64</code> 或 <code>2 × 128</code>），但受到两条硬性的空间分块约束：</p>
+<p>第一，<strong>每个工作单元的像素数向上取整到 2 的幂，且最少按 32 个像素计</strong>。在 512 通道的 <code>1×P</code> 卷积链实测中，空间像素数 <code>P</code> 从 8、16、24 一直增加到 32，每层耗时都保持在 1.00 至 1.14 µs 不变；而当 <code>P</code> 从 32 增加到 33 时，每层耗时立刻跳升近一倍（1.92 µs），到 64 像素前又保持恒定。</p>
+<p>第二，<strong>空间像素块在横向宽度（W）上以 8 列为基本单位</strong>。同样是 32 个空间像素，排成 <code>4×8</code>、<code>2×16</code> 或 <code>1×32</code> 时每层耗时完全相同（1.07 µs）；一旦排成横向宽度不足 8 列的 <code>8×4</code> 或 <code>16×2</code>，每层耗时就会成倍增加到 2.09 µs 和 3.70 µs。与空间维度相反，输入通道数 <code>c</code> 并没有 16 的倍数取整要求，实测耗时随输入通道数严格线性增长。</p>
+<p>这一组织结构直接解释了 ANE 在不同网络形状下的利用率差异：任何空间像素数不足 32（例如大语言模型逐词元解码时 <code>M = 1</code> 的矩阵乘）或横向宽度不足 8 列的算子，都会在乘加阵列中造成空置浪费；而在总计算量相同时，“多通道、小空间分辨率”的特征图远比“少通道、高分辨率”的特征图更能发挥乘加阵列的吞吐。</p>
+<p>此外，当每个工作单元有 128 个以上像素时，单个 NE 每轮最多计算 16 个输出通道（即输出通道组 OCG 上限为 16），一个引擎的 16 个 NE 单轮合计最多覆盖 <strong>256 个输出通道</strong>。一旦卷积层的输出通道数超过 256，硬件就必须分多轮执行，并在每一轮重新从 L2 读取一遍输入激活：</p>
+<p><img src="https://raw.githubusercontent.com/751K/Apple-Neural-Engine-Microarchitecture-Study-M6/main/figs/zh/light/fig7-1_ocg_step.png" alt="160 层 1×1 卷积链的调用耗时随通道数的变化"></p>
+<p>如上图右侧放大区域所示，在主机唤醒状态一致的 192 至 352 通道区间内，每增加 16 个通道通常只增加 9 至 36 µs 耗时；唯独在输出通道数从 <strong>256 跨到 272</strong> 时，耗时陡增了 <strong>57.0 µs</strong>，正好对应跨过单轮 256 通道上限后多算一轮的台阶。</p>
+<h3>Q15.16 定点累加器与 32768 溢出</h3>
+<p>在搞清乘加阵列的几何排布后，我们进一步测试了它的数值精度。通常人们会以为，既然 FP16 卷积的输入、权重和输出都是 IEEE 754 半精度浮点数（最大可表示正数为 65504），那么乘加阵列内部自然也使用 FP16 或 FP32 浮点累加器。</p>
+<p>然而，当我们通过 1×1 测试卷积精确控制参与累加的每一个乘积时，M6 与 M4 的硬件都表现出了一组非浮点数的特征：单个输入 <code>32752 × 1</code> 可以正常输出 <code>32752</code>；两数相加 <code>16384 + 16376</code>（精确和为 32760，输出时舍入为 FP16 的 32768）也能输出 <code>32768</code>；但只要累加过程中的真实值一旦达到 <strong>32768（2¹⁵）</strong>——例如 <code>32768 × 1</code> 或 <code>16384 + 16384</code>——ANE 的输出就会直接变成无穷大（<code>inf</code>），而同样用 FP16 计算的 CPU 则正常输出 <code>32768</code>。而且这种溢出是<strong>不可恢复的</strong>：在 <code>16384 + 16384 - 16384 - 16384 + 1</code> 的测试中，尽管后续的负项把总和减回了 <code>1</code>，但因为前两项相加时触及了 32768，最终输出依然是 <code>inf</code>。</p>
+<p>与此同时，这颗累加器在小数端却拥有远高于 FP16 的精度。在 FP16 下，<code>16384</code> 附近的最小表示间隔高达 <code>16</code>，因此在 CPU 上按 FP16 计算 <code>16384 + 2⁻¹⁶ - 16384</code> 会因为精度不足被舍入为 <code>0</code>；但在 ANE 上，同一个算式却能精确输出 <strong><code>2⁻¹⁶</code></strong>（直到加数缩小到 <code>2⁻¹⁸</code> 时才变为 <code>0</code>）。</p>
+<p><img src="https://raw.githubusercontent.com/751K/Apple-Neural-Engine-Microarchitecture-Study-M6/main/figs/zh/light/fig8-1_accumulator.png" alt="FP16 乘加路径的数据格式"></p>
+<p>把“绝对值上限严格小于 2¹⁵（32768）”、“小数分辨率固定为 2⁻¹⁶”以及 TD 寄存器中的“累加器偏置移位 / 5 位输出右移”字段结合起来，可以确定：<strong>ANE 的 FP16 乘加阵列内部使用的不是浮点累加器，而是一个 32 位有符号定点累加器（Q15.16 格式：1 位符号、15 位整数、16 位小数）</strong>。</p>
+<p>如上图 (a) 所示，执行 FP16 卷积或矩阵乘时，硬件先将偏置（bias）量化到 2⁻¹⁶ 作为定点累加器的初值（因此一个负偏置可以抵消正乘积从而避免溢出，例如偏置为 <code>-16384</code> 时计算 <code>16384 + 16384</code> 能正常得出 <code>16384</code>）；随后，每个输入与权重的乘积按两个因子的指数之和对齐到 2⁻¹⁶ 网格——只要指数之和不小于 −16，乘积就按“四舍五入、中间值远离零”加入累加器；一旦指数之和小于或等于 −17，即使尾数乘积接近 2 个最低有效位（LSB），整个乘积也会被直接截断丢弃。累加结束后，定点结果再以“中间值远离零”的方式舍入为 FP16 输出。此外，输入解码器会把 FP16 中的 <code>NaN</code> 和 <code>inf</code> 当作指数全为 1 的普通大数解码（例如 <code>+inf</code> 解码为 2¹⁶，<code>NaN 0x7FFF</code> 解码为 <code>131008</code>），直接超出 Q15.16 累加器的范围并统一溢出为 <code>inf</code>。</p>
+<p>相比于采用 37 位整数或 FP32/FP44 宽浮点累加器的设计，苹果在 FP16 通路上选用 32 位 Q15.16 定点累加器，大幅压缩了每个乘加单元的硅片面积与翻转功耗（上篇测得的单次 FP16 乘加净能耗仅 0.58 pJ）；作为代价，开发者在将 FP16 / BF16 模型迁移到 ANE 时，必须防范原本在 FP16 上限（65504）以内、但点积中间部分和超过 <strong>±32768</strong> 的溢出风险。</p>
+<p>而在另外两条计算路径上，硬件则不受 32768 的限制（上图 b）：NE 的 <strong>INT8 乘加路径</strong>使用 <strong>32 位有符号整数累加器</strong>（上限为 2³¹ − 1，需连续累加约 13 万个最大的 <code>127 × 127</code> 乘积才会溢出），反量化缩放在累加完成后才进行，因此最终 FP16 输出可以正常达到 <code>64512</code>。</p>
+<h3>PE 平面引擎与 33 点激活查找表</h3>
+<p>当数据离开 NE 乘加阵列、进入 <strong>PE（平面引擎）</strong> 执行逐元素加乘或激活函数时，数值通路切换为标准的 <strong>FP16 浮点运算</strong>：不仅能正常计算 <code>65504 + 0 = 65504</code>，还能完整保留低至 2⁻²⁴ 的非规格化数（单引擎单输入逐元素吞吐约为 61 G 元素/秒）。</p>
+<p>对于 <code>relu</code>、<code>abs</code> 之外的非线性激活与超越函数（如 <code>sigmoid</code>、<code>tanh</code>、<code>gelu</code>、<code>silu</code>、<code>erf</code>、<code>sin</code>、<code>exp</code>、<code>log</code>、<code>sqrt</code>、<code>rsqrt</code>、<code>inverse</code>），追踪 TD 字段与编译产物的 <code>__KERN_0</code> 段可以发现，硬件的非线性模式只区分“无”、“ReLU”和“查表”三档——所有这些函数在硬件层面走的都是同一套 <strong>33 点 FP16 采样加分段线性插值查找表（LUT）</strong>，区别仅在于编译器在权重段中写入了哪 33 个采样值。</p>
+<p><img src="https://raw.githubusercontent.com/751K/Apple-Neural-Engine-Microarchitecture-Study-M6/main/figs/zh/light/fig8-3_lut_error_zoom.png" alt="四个激活函数的误差近景"></p>
+<p>为了让有限的 33 个点覆盖尽可能高的精度，编译器根据函数性质采用了三种策略（上图放大了四个常用激活函数的实测误差曲线）：</p>
+<p>第一，对 <code>sigmoid</code> 这类有界函数（左上），直接在 <code>[-8, 8]</code> 区间上以 0.5 为步长等距摆放 33 个精确函数值，误差在每条 0.5 采样竖线处降到谷底、在两采样点中间拱起，超出 <code>±8</code> 的输入直接饱和为 0 或 1。第二，对具有对称性或可归约的函数，只存局部区间：<code>tanh</code>（左下）、<code>erf</code> 和 <code>sin</code> 利用奇对称或周期对称只存正半轴（如 <code>tanh</code> 只存 <code>[0, 4]</code>，步长 0.125）或四分之一周期；动态范围极大的 <code>exp</code>、<code>log</code>、<code>sqrt</code>、<code>rsqrt</code> 和 <code>inverse</code> 则先利用浮点数指数域将输入归约到一个倍频程内，查找表只拟合尾数，这使得 <code>sqrt</code> 与 <code>rsqrt</code> 的全定义域最大误差分别只有 <strong>1.2 ulp</strong> 和 <strong>2.1 ulp</strong>。第三，对曲率较大的 <code>gelu</code> 和 <code>silu</code>（右栏），表中的 33 个值并不是网格点上的精确函数值（例如 <code>gelu(0.25)</code> 精确值为 <code>0.1497</code>，表中写为 <code>0.1436</code>），而是为降低整段区间平均误差预先做过最小二乘拟合的值，因此误差曲线在采样线两侧呈正负交错分布（此外，<code>gelu</code> 的 <code>EXACT</code> 模式与 <code>TANH</code> 近似模式在 ANE 上共用同一张表，输出逐比特相同）。</p>
+<h2>片上存储：64 KiB 权重缓冲与 2 MiB L2 缓存</h2>
+<p>了解了 NE 和 PE 两块计算核心后，再来看直接向它们供数的两块片上 SRAM：<strong>每个 NE 内部的 64 KiB 权重缓冲</strong>，以及<strong>每个引擎内部的 2 MiB L2 缓存</strong>。当某一层的权重或中间激活超过这两块片上存储的容量时，编译器会分别在权重维度和空间维度上执行切分。</p>
+<h3>64 KiB 权重缓冲与按输出通道拆 TD</h3>
+<p>在编译产物的 <code>__KERN_0</code> 段中，每一层的权重都被均匀切为 16 块（符号名为 <code>K&lt;sha256&gt;_ne_0</code> 至 <code>ne_15</code>），表明硬件严格按<strong>输出通道</strong>把一层的工作平分给 16 个 NE。每个 NE 内部的常驻权重缓冲上限为 <strong>64 KiB</strong>（16 个 NE 合计 1 MiB）。当单层卷积规模较大、单个 NE 分到的权重超过 64 KiB 时，编译器的处理方式如下：</p>
+<p><img src="https://raw.githubusercontent.com/751K/Apple-Neural-Engine-Microarchitecture-Study-M6/main/figs/zh/light/fig5-1_weight_split.png" alt="超过权重缓冲的层拆分为多个 TD"></p>
+<p>如上图所示，在 16×32 或 32×32 这类较大的输入特征图上，编译器会把该层沿着<strong>输出通道</strong>拆成多个 TD 分趟执行，使每个 TD 内单个 NE 所需的权重不超过 64 KiB（每层的 TD 数约为 <code>⌈每 NE 权重 ÷ 64 KiB⌉</code>）。例如 256 通道的 1×9 卷积经步长 2 改写后，每个 NE 需要约 154 KiB 权重，编译器便将其拆成 64、96、96 个输出通道的 3 个 TD，每个 TD 内单核权重分别降为 39、58 和 58 KiB。而在 4×32 这类极小的输入尺寸上，编译器则会把全部输出通道留在同一个 TD 内，在执行过程中从内存连续流式读入权重。</p>
+<h3>2 MiB 片上 L2 与按图块深度优先执行</h3>
+<p>与权重缓冲相对，层与层之间的激活张量存放在片上 L2 缓存中。通过向编译接口传入不同的 <code>L2Size</code> 选项（从 512 kB 扫描到 4 GB）编译多张量同时存活的残差块并对比 TD 序列，我们确认只有当 <code>L2Size</code> 设为 <strong>2048 kB（2 MiB）</strong> 及以上时，产物才与默认编译逐字相同；只要调小 1 kB 到 2047 kB，原本紧贴 <code>0x200000</code>（2 MiB）边界存放的缓冲区就会被迫移位。结合 TD 中 L2 地址字段恰好为 17 位（按 16 字节对齐寻址上限正好是 2²¹ 字节 = 2 MiB），可以确定<strong>编译器把每个 ANE 引擎的 L2 严格按 2 MiB 容量来管理</strong>（双引擎合计 4 MiB）。这块 2 MiB 的存储分为 <strong>64 个存储体（bank）</strong>，按 16 字节交错映射（循环周期为 <code>64 × 16 = 1024</code> 字节）；当一个通道平面的跨步恰好是 1024 字节的整数倍时，编译器会自动在跨步上补加 512 或 768 字节，把相邻通道的起点错开 32 或 48 个 bank 以避免访问冲突。</p>
+<p>这一容量也解释了上篇的现象：尽管单引擎的 L2 只有 2 MiB，且访问 DRAM 的 Tile DMA 带宽只有 35 至 40 GB/s，但运行中间张量高达 16 MB 的深层 1×1 卷积链时，从 0.5 MB 到 16 MB 的计时曲线上完全看不到超出 2 MiB 的掉速拐点。对比单层与多层卷积链的编译产物，可以看到编译器的<strong>空间切块与深度优先执行策略</strong>：</p>
+<p><img src="https://raw.githubusercontent.com/751K/Apple-Neural-Engine-Microarchitecture-Study-M6/main/figs/zh/light/fig9-1_tiling.png" alt="中间张量的切块与执行顺序"></p>
+<p>如上图所示，当层间中间张量达到或超过 2 MiB 时，编译器会沿空间维度将其切分为 <code>⌊中间张量大小 ÷ 2 MiB⌋ + 1</code> 个图块（在更长的卷积链中，由于一层的输入块与输出块需同时驻留 L2，单块上限收紧至约 1 MiB，切块数为 <code>⌊大小 ÷ 1 MiB⌋ + 1</code>），确保每一块都严格小于 L2 容量上限。例如 16 MB 的中间张量会被切成 9 块，每块约 1.78 MB。</p>
+<p>切块之后，硬件并不是“先把第 1 层的 9 块全部算完写回 DRAM，再读回来算第 2 层的 9 块”，而是采取<strong>按图块深度优先</strong>的顺序：第 1 个图块从 DRAM 读入 L2 后，在片上 L2 里连续执行完第 1 层、第 2 层……直至第 <code>n</code> 层的整条融合链，只把第 1 块在最后一层的最终输出写回 DRAM；接着再读入第 2 个图块跑完整条链。通过这种方式，不论中间特征图有多大，层与层之间的中间激活始终留在约 243 GB/s 的片上 L2 内部流转，完全不占用 35 至 40 GB/s 的 DRAM 激活带宽。</p>
+<h2>双引擎协同：跨引擎切分、同步与两处盲区</h2>
+<p>理清了单个引擎内部的“前端 → 计算 → 存储”结构后，最后来看 M6 在架构上的最大变化：<strong>两颗 16 核引擎是如何协同执行同一个神经网络的，以及为什么有时会出现掉速</strong>。</p>
+<p>检查 M6（<code>h18g</code>）和 A20（<code>h19</code>）的 <code>.hwx</code> 编译产物可以看到，与前代只生成一套程序不同，M6 的每个编译产物都新增了一个 <code>__RUNTIME</code> 运行时操作图段，并在 <code>__TEXT</code> 段中同时打包了<strong>三段 TD 序列</strong>：第一段是只使用 ANE0 的<strong>单引擎程序</strong>（<code>main__nonbonded</code>），第二段和第三段则是<strong>双引擎程序</strong>（<code>main__bonded</code>）中分别交由 ANE0 和 ANE1 执行的序列，两套程序共用 <code>__KERN_0</code> 段里的同一份权重。运行时只要发现双引擎程序中包含 ANE1 的序列，就会同时启动两个引擎。</p>
+<p><img src="https://raw.githubusercontent.com/751K/Apple-Neural-Engine-Microarchitecture-Study-M6/main/figs/zh/light/fig5-3_bonded.png" alt="双 ANE 程序的切分、同步与切分决策"></p>
+<p>如上图所示，编译器在生成双引擎程序时，会针对每一段子图在两种切分方式之间选择：</p>
+<p>第一种是<strong>(a) 按空间（行或列）切分</strong>。两个引擎各负责一半的空间行（若高度为 1 则沿宽度各切一半，切点对齐到 128 列即 256 字节），各自用满 16 个 NE，并<strong>各自从内存读取一份完整的权重</strong>。对于 1×1 卷积链，两半数据互不依赖，两个引擎可以各自算到底，无需中途同步；但如果遇到 3×3 卷积（每层边界需要读取对方上一层算出的相邻重叠行）、沿高度的归约（<code>reduce_sum</code>）或沿宽度的 <code>softmax</code>，两个引擎就必须在层间交换数据。此时编译器启用<strong>(c) 跨引擎同步机制</strong>：在运行时操作图中分配一块共享暂存区（<code>shared_bss</code>），同时映射给 ANE0 和 ANE1，并配上系统级缓存（SLC）的数据流标签（DSID）以借由 SLC 中转数据；同时在需要等待对方数据的 TD 末尾插入跨引擎同步记录（<code>0xf0003281</code>，即 <code>WAIT_EXT</code>），由 ANE1 通过信号量通知 ANE0。</p>
+<p>第二种是<strong>(b) 按输出通道切分</strong>。如果某一层在单引擎程序中已经因为单核权重超过 64 KiB 而拆成了若干个大小相等的输出通道趟（TD），编译器就直接把这些趟平均分给两个引擎（例如 5×5 卷积单引擎分 4 趟，双引擎下 ANE0 和 ANE1 各执行 2 趟）。这种方式下<strong>每个引擎只读一半权重</strong>，且无需跨引擎合并。</p>
+<p>至于一段子图在什么条件下会被切分到两个引擎，反汇编编译器的空间切分成本模型（<code>LatencyInfo::ComputeSplitLatencyBonded</code>）可以得到上图 (d) 中的判据：</p>
+<p><code>切分后估计延迟 = (Σ 切分后各块的计算延迟 + Σ 跨引擎拷贝与合并延迟) × 0.5</code></p>
+<p>只有当切分后估计延迟小于切分前延迟时，编译器才执行切分（其中拷贝与合并延迟只在切分后单块不超过 128 个像素时才计入显著惩罚；因此像大模型解码 <code>M = 1</code> 这样像素极少的矩阵乘不会被切分，始终只跑单引擎；而单块超过 128 像素的卷积几乎都会被切分）。</p>
+<p>这条看似合理的判据公式存在<strong>两处明显的盲区</strong>，它们正是上篇实测中两类双引擎掉速现象的直接根源：</p>
+<p>第一处盲区是<strong>公式直接乘以 <code>0.5</code>，假设两个引擎完全独立、互不争用读权重带宽</strong>。如上篇所测，单个 ANE 流式读权重时已达约 150 GB/s，占满整机内存带宽的近 90%。当编译器对一个读权重受限的算子（如 16×32 的 1×9 卷积）选择按行切分时，两个引擎各自读取一份完整权重，总读取量翻倍，却必须共享同一个 150 GB/s 的带宽上限。成本模型以为切分后耗时能减半，实际执行时两个引擎却在内存通路上互相等待，每层耗时恰好拉长到单引擎处理相同行数时的两倍（33.0 µs），导致双引擎 100% 满载却只跑出 <strong>1.0 倍</strong> 的单引擎吞吐，白白多消耗了第二个引擎约 4.6 W 的功耗。</p>
+<p>第二处盲区是<strong>公式只看所有切块的延迟总和，而不看两个引擎中分到较多工作的那一个</strong>。当中间张量超过 2 MiB L2 容量、触发前文所述的空间切块时，双引擎编译器并没有重新按双引擎规划切块，而是直接沿用了单引擎生成的 <code>T</code> 块切块网格，再按整块把第 <code>i</code> 块分给编号为 <code>(i ≥ ⌊T/2⌋)</code> 的引擎：</p>
+<p><img src="https://raw.githubusercontent.com/751K/Apple-Neural-Engine-Microarchitecture-Study-M6/main/figs/zh/light/fig10-2_split.png" alt="双 ANE 程序的切块分配"></p>
+<p>如上图所示，当单引擎切出的块数 <code>T</code> 为偶数时（如宽 6144 切成 4 块、宽 14336 切成 8 块），两个引擎恰好对半分（<code>2 : 2</code> 或 <code>4 : 4</code>）；但只要块数 <code>T</code> 为<strong>奇数</strong>（如宽 8192 切成 5 块、宽 12288 切成 7 块），按整块分配就无法均分，多出来的那一块总是固定分给 <strong>ANE1</strong>（形成 <code>2 : 3</code> 或 <code>3 : 4</code> 的偏斜，ANE1 分别承担了 59.4% 和 56.25% 的总列数）。</p>
+<p>由于整次调用必须等两个引擎都算完才能返回，总耗时完全由慢的 ANE1 决定。固件时间戳显示，在宽 8192（5 块）的 40 层卷积链上，ANE0 仅用 913 µs 就算完进入空闲等待，而多承担了一块的 ANE1 算到 1341 µs 才结束，使整层耗时比理想均分拉长了 19%，双引擎吞吐因此损失了 <strong>11% 至 16%</strong>。这也解释了为什么把输入张量从宽 12288（7 块，<code>3 : 4</code> 分配）加大 17% 到宽 14336（8 块，<code>4 : 4</code> 均分），每层的实际耗时反而从 50.3 µs 缩短到了 49.3 µs，总吞吐提升了 19%。</p>
+<p>通过中篇的拆解可以看到，M6 的 ANE 在单引擎内部保持了自 M1 以来高度紧凑的架构设计：无指令集的任务描述符前端、每周期 256 次乘加的 Q15.16 定点阵列、33 点激活查找表，以及配合深度优先切块的 64 KiB 权重缓冲与 2 MiB L2 缓存；而在跨入双引擎时代后，离线编译器的静态切分模型与硬件共享资源之间的落差，则构成了影响双引擎扩展效率的关键因素。</p>
+<p>不过，硬件架构与离线编译还只是故事的一半。在下篇（完结篇）中，我们将进一步分析主机侧的运行时调度、CLPC 动态调频规律、真实的硬件功耗分解以及软件栈中的几处典型问题。</p>
+<p><em>完整技术报告、实验工具与原始数据：<a href="https://github.com/751K/Apple-Neural-Engine-Microarchitecture-Study-M6">https://github.com/751K/Apple-Neural-Engine-Microarchitecture-Study-M6</a></em></p>
+</article>
+<script>
+function copyBody(btn) {
+  const el = document.getElementById('article-body');
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  document.execCommand('copy');
+  const old = btn.textContent;
+  btn.textContent = "\u5df2\u590d\u5236\u6b63\u6587\uff01\u53ef\u76f4\u63a5\u53bb Substack \u7c98\u8d34";
+  setTimeout(() => { btn.textContent = old; }, 2500);
+}
+</script>
+</body></html>
