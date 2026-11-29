@@ -1,86 +1,117 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 404" width="800" height="404"><style>text{font-family:Arial,"Helvetica Neue","PingFang SC",sans-serif}</style><defs></defs><rect width="800" height="404" fill="#ffffff"/>
-<line x1="349.0" y1="34" x2="349.0" y2="152" stroke="#e6e6ea" stroke-width="0.9"/>
-<line x1="349.0" y1="198" x2="349.0" y2="324" stroke="#e6e6ea" stroke-width="0.9"/>
-<line x1="420.0" y1="34" x2="420.0" y2="152" stroke="#e6e6ea" stroke-width="0.9"/>
-<line x1="420.0" y1="198" x2="420.0" y2="324" stroke="#e6e6ea" stroke-width="0.9"/>
-<line x1="491.0" y1="34" x2="491.0" y2="152" stroke="#e6e6ea" stroke-width="0.9"/>
-<line x1="491.0" y1="198" x2="491.0" y2="324" stroke="#e6e6ea" stroke-width="0.9"/>
-<line x1="562.0" y1="34" x2="562.0" y2="152" stroke="#e6e6ea" stroke-width="0.9"/>
-<line x1="562.0" y1="198" x2="562.0" y2="324" stroke="#e6e6ea" stroke-width="0.9"/>
-<line x1="633.0" y1="34" x2="633.0" y2="152" stroke="#e6e6ea" stroke-width="0.9"/>
-<line x1="633.0" y1="198" x2="633.0" y2="324" stroke="#e6e6ea" stroke-width="0.9"/>
-<line x1="704.0" y1="34" x2="704.0" y2="152" stroke="#e6e6ea" stroke-width="0.9"/>
-<line x1="704.0" y1="198" x2="704.0" y2="324" stroke="#e6e6ea" stroke-width="0.9"/>
-<line x1="775.0" y1="34" x2="775.0" y2="152" stroke="#e6e6ea" stroke-width="0.9"/>
-<line x1="775.0" y1="198" x2="775.0" y2="324" stroke="#e6e6ea" stroke-width="0.9"/>
-<line x1="12" y1="164" x2="775.0" y2="164" stroke="#dcdce0" stroke-width="1"/>
-<line x1="278" y1="30" x2="278" y2="324" stroke="#555555" stroke-width="1.2" stroke-dasharray="4 3"/>
-<text x="278" y="22" text-anchor="middle" style="font-size:13.5px;fill:#555555;font-weight:600">t = 0</text>
-<text x="12" y="23" text-anchor="start" style="font-size:15px;fill:#111111;font-weight:600">(a) 16 层</text>
-<text x="94" y="56.5" text-anchor="end" style="font-size:13.5px;fill:#111111;font-weight:400">用户线程</text>
-<line x1="104" y1="52.0" x2="775.0" y2="52.0" stroke="#efefef" stroke-width="1"/>
-<text x="94" y="84.5" text-anchor="end" style="font-size:13.5px;fill:#111111;font-weight:400">内核驱动</text>
-<line x1="104" y1="80.0" x2="775.0" y2="80.0" stroke="#efefef" stroke-width="1"/>
-<text x="94" y="112.5" text-anchor="end" style="font-size:13.5px;fill:#111111;font-weight:400">ANE 固件</text>
-<line x1="104" y1="108.0" x2="775.0" y2="108.0" stroke="#efefef" stroke-width="1"/>
-<text x="94" y="140.5" text-anchor="end" style="font-size:13.5px;fill:#111111;font-weight:400">ANE</text>
-<line x1="104" y1="136.0" x2="775.0" y2="136.0" stroke="#efefef" stroke-width="1"/>
-<rect x="164.116" y="70.0" width="43.736" height="20" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.85" stroke-dasharray="4 3"/>
-<text x="185.984" y="84.5" text-anchor="middle" style="font-size:13px;fill:#111111;font-weight:600">≈31</text>
-<rect x="207.852" y="126.0" width="70.148" height="20" rx="0" fill="#d5e3b8" stroke="#2b2b2b" stroke-width="0.85"/>
-<text x="242.926" y="140.5" text-anchor="middle" style="font-size:13px;fill:#111111;font-weight:600">49</text>
-<rect x="278.0" y="98.0" width="10.508" height="20" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.85"/>
-<rect x="288.508" y="70.0" width="31.666" height="20" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.85"/>
-<rect x="320.174" y="70.0" width="10.649999999999999" height="20" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.85"/>
-<rect x="330.82399999999996" y="70.0" width="29.677999999999997" height="20" rx="0" fill="#e7d9b8" stroke="#2b2b2b" stroke-width="0.85"/>
-<text x="345.66299999999995" y="84.5" text-anchor="middle" style="font-size:13px;fill:#111111;font-weight:600">21</text>
-<rect x="360.50199999999995" y="42.0" width="115.304" height="20" rx="0" fill="#e7d9b8" stroke="#2b2b2b" stroke-width="0.85"/>
-<text x="418.15399999999994" y="56.5" text-anchor="middle" style="font-size:13px;fill:#111111;font-weight:600">81</text>
-<rect x="475.8059999999999" y="42.0" width="9.94" height="20" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.85"/>
-<text x="493.7459999999999" y="56.5" text-anchor="start" style="font-size:13.5px;fill:#a5302e;font-weight:600">+146 µs</text>
-<text x="12" y="187" text-anchor="start" style="font-size:15px;fill:#111111;font-weight:600">(b) 384 层</text>
-<text x="94" y="220.5" text-anchor="end" style="font-size:13.5px;fill:#111111;font-weight:400">用户线程</text>
-<line x1="104" y1="216.0" x2="775.0" y2="216.0" stroke="#efefef" stroke-width="1"/>
-<text x="94" y="248.5" text-anchor="end" style="font-size:13.5px;fill:#111111;font-weight:400">内核驱动</text>
-<line x1="104" y1="244.0" x2="775.0" y2="244.0" stroke="#efefef" stroke-width="1"/>
-<text x="94" y="276.5" text-anchor="end" style="font-size:13.5px;fill:#111111;font-weight:400">ANE 固件</text>
-<line x1="104" y1="272.0" x2="775.0" y2="272.0" stroke="#efefef" stroke-width="1"/>
-<text x="94" y="304.5" text-anchor="end" style="font-size:13.5px;fill:#111111;font-weight:400">ANE</text>
-<line x1="104" y1="300.0" x2="775.0" y2="300.0" stroke="#efefef" stroke-width="1"/>
-<rect x="112.26400000000001" y="234.0" width="43.736" height="20" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.85" stroke-dasharray="4 3"/>
-<text x="134.132" y="248.5" text-anchor="middle" style="font-size:13px;fill:#111111;font-weight:600">≈31</text>
-<rect x="156.0" y="290.0" width="122.0" height="20" rx="0" fill="#d5e3b8" stroke="#2b2b2b" stroke-width="0.85"/>
-<rect x="178.0" y="289.0" width="8" height="22" fill="#ffffff"/>
-<line x1="176.0" y1="312.0" x2="181.0" y2="288.0" stroke="#2b2b2b" stroke-width="1.2"/>
-<line x1="182.5" y1="312.0" x2="187.5" y2="288.0" stroke="#2b2b2b" stroke-width="1.2"/>
-<text x="233.5" y="304.5" text-anchor="middle" style="font-size:13px;fill:#111111;font-weight:600">1262</text>
-<rect x="278.0" y="262.0" width="28.257999999999996" height="20" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.85"/>
-<rect x="306.258" y="234.0" width="24.992" height="20" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.85"/>
-<rect x="331.25" y="234.0" width="16.188" height="20" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.85"/>
-<rect x="347.438" y="234.0" width="149.81" height="20" rx="0" fill="#e7d9b8" stroke="#2b2b2b" stroke-width="0.85"/>
-<text x="422.34299999999996" y="248.5" text-anchor="middle" style="font-size:13px;fill:#111111;font-weight:600">106</text>
-<rect x="497.248" y="206.0" width="222.94" height="20" rx="0" fill="#e7d9b8" stroke="#2b2b2b" stroke-width="0.85"/>
-<text x="608.718" y="220.5" text-anchor="middle" style="font-size:13px;fill:#111111;font-weight:600">157</text>
-<rect x="720.188" y="206.0" width="11.075999999999999" height="20" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.85"/>
-<text x="739.264" y="220.5" text-anchor="start" style="font-size:13.5px;fill:#a5302e;font-weight:600">+319 µs</text>
-<line x1="104" y1="324" x2="278" y2="324" stroke="#d0d0d4" stroke-width="1"/>
-<line x1="278" y1="324" x2="775.0" y2="324" stroke="#555555" stroke-width="1.2"/>
-<line x1="278.0" y1="324" x2="278.0" y2="329" stroke="#555555" stroke-width="1.1"/>
-<text x="278.0" y="343" text-anchor="middle" style="font-size:12.5px;fill:#555555;font-weight:400">0</text>
-<line x1="349.0" y1="324" x2="349.0" y2="329" stroke="#555555" stroke-width="1.1"/>
-<text x="349.0" y="343" text-anchor="middle" style="font-size:12.5px;fill:#555555;font-weight:400">50</text>
-<line x1="420.0" y1="324" x2="420.0" y2="329" stroke="#555555" stroke-width="1.1"/>
-<text x="420.0" y="343" text-anchor="middle" style="font-size:12.5px;fill:#555555;font-weight:400">100</text>
-<line x1="491.0" y1="324" x2="491.0" y2="329" stroke="#555555" stroke-width="1.1"/>
-<text x="491.0" y="343" text-anchor="middle" style="font-size:12.5px;fill:#555555;font-weight:400">150</text>
-<line x1="562.0" y1="324" x2="562.0" y2="329" stroke="#555555" stroke-width="1.1"/>
-<text x="562.0" y="343" text-anchor="middle" style="font-size:12.5px;fill:#555555;font-weight:400">200</text>
-<line x1="633.0" y1="324" x2="633.0" y2="329" stroke="#555555" stroke-width="1.1"/>
-<text x="633.0" y="343" text-anchor="middle" style="font-size:12.5px;fill:#555555;font-weight:400">250</text>
-<line x1="704.0" y1="324" x2="704.0" y2="329" stroke="#555555" stroke-width="1.1"/>
-<text x="704.0" y="343" text-anchor="middle" style="font-size:12.5px;fill:#555555;font-weight:400">300</text>
-<line x1="775.0" y1="324" x2="775.0" y2="329" stroke="#555555" stroke-width="1.1"/>
-<text x="775.0" y="343" text-anchor="middle" style="font-size:12.5px;fill:#555555;font-weight:400">350</text>
-<text x="526.5" y="362" text-anchor="middle" style="font-size:13.5px;fill:#111111;font-weight:600">任务结束后 (µs)</text>
-<foreignObject x="0" y="376" width="800" height="28"><div xmlns="http://www.w3.org/1999/xhtml" style="display:flex;justify-content:center;gap:48px;align-items:center;height:28px;font-family:Arial,'Helvetica Neue','PingFang SC',sans-serif;font-size:14px;color:#111111"><span style="display:flex;align-items:center;gap:8px"><span style="display:inline-block;width:24px;height:14px;box-sizing:border-box;background:#ffffff;border:1.1px dashed #2b2b2b"></span><span>提交</span></span><span style="display:flex;align-items:center;gap:8px"><span style="display:inline-block;width:24px;height:14px;box-sizing:border-box;background:#d5e3b8;border:0.85px solid #2b2b2b"></span><span>ANE 任务</span></span><span style="display:flex;align-items:center;gap:8px"><span style="display:inline-block;width:24px;height:14px;box-sizing:border-box;background:#e7d9b8;border:0.85px solid #2b2b2b"></span><span>完成 / 返回</span></span><span style="display:flex;align-items:center;gap:8px"><span style="display:inline-block;width:24px;height:14px;box-sizing:border-box;background:#ffffff;border:0.85px solid #2b2b2b"></span><span>其余</span></span></div></foreignObject>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 444" width="800" height="444"><style>text{font-family:Arial,"Helvetica Neue","PingFang SC",sans-serif}</style><rect width="800" height="444" fill="#ffffff"/>
+<rect x="4" y="8" width="792" height="396" rx="10" fill="#efefef"/>
+<text x="18.0" y="28.0" text-anchor="start" style="font-size:15.5px;fill:#111111;font-weight:600">(a) 16 层</text>
+<rect x="104" y="42" width="672" height="124" fill="#ffffff"/>
+<line x1="104" y1="150.5" x2="776" y2="150.5" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="104" y1="119.5" x2="776" y2="119.5" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="104" y1="88.5" x2="776" y2="88.5" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="104" y1="57.5" x2="776" y2="57.5" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="279.0" y1="42" x2="279.0" y2="166" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="349.0" y1="42" x2="349.0" y2="166" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="419.0" y1="42" x2="419.0" y2="166" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="489.0" y1="42" x2="489.0" y2="166" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="559.0" y1="42" x2="559.0" y2="166" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="629.0" y1="42" x2="629.0" y2="166" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="699.0" y1="42" x2="699.0" y2="166" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="769.0" y1="42" x2="769.0" y2="166" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="99" y1="150.5" x2="104" y2="150.5" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="94.0" y="155.0" text-anchor="end" style="font-size:13px;fill:#333333;font-weight:400">ANE</text>
+<line x1="99" y1="119.5" x2="104" y2="119.5" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="94.0" y="124.0" text-anchor="end" style="font-size:13px;fill:#333333;font-weight:400">ANE 固件</text>
+<line x1="99" y1="88.5" x2="104" y2="88.5" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="94.0" y="93.0" text-anchor="end" style="font-size:13px;fill:#333333;font-weight:400">内核驱动</text>
+<line x1="99" y1="57.5" x2="104" y2="57.5" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="94.0" y="62.0" text-anchor="end" style="font-size:13px;fill:#333333;font-weight:400">用户线程</text>
+<line x1="279.0" y1="166" x2="279.0" y2="171" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="279.0" y="187.0" text-anchor="middle" style="font-size:13px;fill:#333333;font-weight:400">0</text>
+<line x1="349.0" y1="166" x2="349.0" y2="171" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="349.0" y="187.0" text-anchor="middle" style="font-size:13px;fill:#333333;font-weight:400">50</text>
+<line x1="419.0" y1="166" x2="419.0" y2="171" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="419.0" y="187.0" text-anchor="middle" style="font-size:13px;fill:#333333;font-weight:400">100</text>
+<line x1="489.0" y1="166" x2="489.0" y2="171" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="489.0" y="187.0" text-anchor="middle" style="font-size:13px;fill:#333333;font-weight:400">150</text>
+<line x1="559.0" y1="166" x2="559.0" y2="171" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="559.0" y="187.0" text-anchor="middle" style="font-size:13px;fill:#333333;font-weight:400">200</text>
+<line x1="629.0" y1="166" x2="629.0" y2="171" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="629.0" y="187.0" text-anchor="middle" style="font-size:13px;fill:#333333;font-weight:400">250</text>
+<line x1="699.0" y1="166" x2="699.0" y2="171" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="699.0" y="187.0" text-anchor="middle" style="font-size:13px;fill:#333333;font-weight:400">300</text>
+<line x1="769.0" y1="166" x2="769.0" y2="171" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="769.0" y="187.0" text-anchor="middle" style="font-size:13px;fill:#333333;font-weight:400">350</text>
+<line x1="104" y1="166" x2="776" y2="166" stroke="#2b2b2b" stroke-width="1.3"/>
+<line x1="104" y1="42" x2="104" y2="166" stroke="#2b2b2b" stroke-width="1.3"/>
+<line x1="279.0" y1="42" x2="279.0" y2="166" stroke="#555555" stroke-width="1.3" stroke-dasharray="4 3"/>
+<text x="279.0" y="34.0" text-anchor="middle" style="font-size:13px;fill:#555555;font-weight:600">t = 0</text>
+<rect x="166.7" y="78.0" width="43.1" height="21" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.9" stroke-dasharray="4 3"/>
+<text x="188.3" y="93.0" text-anchor="middle" style="font-size:13px;fill:#111111;font-weight:600">≈31</text>
+<rect x="209.8" y="140.0" width="69.2" height="21" fill="#d5e3b8" stroke="#2b2b2b" stroke-width="0.9"/>
+<text x="244.4" y="155.0" text-anchor="middle" style="font-size:13px;fill:#111111;font-weight:600">49</text>
+<rect x="279.0" y="109.0" width="10.4" height="21" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.9"/>
+<rect x="289.4" y="78.0" width="31.2" height="21" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.9"/>
+<rect x="320.6" y="78.0" width="10.5" height="21" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.9"/>
+<rect x="331.1" y="78.0" width="29.3" height="21" fill="#e7d9b8" stroke="#2b2b2b" stroke-width="0.9"/>
+<text x="345.7" y="93.0" text-anchor="middle" style="font-size:13px;fill:#111111;font-weight:600">21</text>
+<rect x="360.3" y="47.0" width="113.7" height="21" fill="#e7d9b8" stroke="#2b2b2b" stroke-width="0.9"/>
+<text x="417.2" y="62.0" text-anchor="middle" style="font-size:13px;fill:#111111;font-weight:600">81</text>
+<rect x="474.0" y="47.0" width="9.8" height="21" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.9"/>
+<text x="491.8" y="62.0" text-anchor="start" style="font-size:13.5px;fill:#a5302e;font-weight:600">+146 µs</text>
+<text x="18.0" y="204.0" text-anchor="start" style="font-size:15.5px;fill:#111111;font-weight:600">(b) 384 层</text>
+<rect x="104" y="218" width="672" height="124" fill="#ffffff"/>
+<line x1="104" y1="326.5" x2="776" y2="326.5" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="104" y1="295.5" x2="776" y2="295.5" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="104" y1="264.5" x2="776" y2="264.5" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="104" y1="233.5" x2="776" y2="233.5" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="279.0" y1="218" x2="279.0" y2="342" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="349.0" y1="218" x2="349.0" y2="342" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="419.0" y1="218" x2="419.0" y2="342" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="489.0" y1="218" x2="489.0" y2="342" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="559.0" y1="218" x2="559.0" y2="342" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="629.0" y1="218" x2="629.0" y2="342" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="699.0" y1="218" x2="699.0" y2="342" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="769.0" y1="218" x2="769.0" y2="342" stroke="#e6e6ea" stroke-width="0.9"/>
+<line x1="99" y1="326.5" x2="104" y2="326.5" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="94.0" y="331.0" text-anchor="end" style="font-size:13px;fill:#333333;font-weight:400">ANE</text>
+<line x1="99" y1="295.5" x2="104" y2="295.5" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="94.0" y="300.0" text-anchor="end" style="font-size:13px;fill:#333333;font-weight:400">ANE 固件</text>
+<line x1="99" y1="264.5" x2="104" y2="264.5" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="94.0" y="269.0" text-anchor="end" style="font-size:13px;fill:#333333;font-weight:400">内核驱动</text>
+<line x1="99" y1="233.5" x2="104" y2="233.5" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="94.0" y="238.0" text-anchor="end" style="font-size:13px;fill:#333333;font-weight:400">用户线程</text>
+<line x1="279.0" y1="342" x2="279.0" y2="347" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="279.0" y="363.0" text-anchor="middle" style="font-size:13px;fill:#333333;font-weight:400">0</text>
+<line x1="349.0" y1="342" x2="349.0" y2="347" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="349.0" y="363.0" text-anchor="middle" style="font-size:13px;fill:#333333;font-weight:400">50</text>
+<line x1="419.0" y1="342" x2="419.0" y2="347" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="419.0" y="363.0" text-anchor="middle" style="font-size:13px;fill:#333333;font-weight:400">100</text>
+<line x1="489.0" y1="342" x2="489.0" y2="347" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="489.0" y="363.0" text-anchor="middle" style="font-size:13px;fill:#333333;font-weight:400">150</text>
+<line x1="559.0" y1="342" x2="559.0" y2="347" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="559.0" y="363.0" text-anchor="middle" style="font-size:13px;fill:#333333;font-weight:400">200</text>
+<line x1="629.0" y1="342" x2="629.0" y2="347" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="629.0" y="363.0" text-anchor="middle" style="font-size:13px;fill:#333333;font-weight:400">250</text>
+<line x1="699.0" y1="342" x2="699.0" y2="347" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="699.0" y="363.0" text-anchor="middle" style="font-size:13px;fill:#333333;font-weight:400">300</text>
+<line x1="769.0" y1="342" x2="769.0" y2="347" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="769.0" y="363.0" text-anchor="middle" style="font-size:13px;fill:#333333;font-weight:400">350</text>
+<line x1="104" y1="342" x2="776" y2="342" stroke="#2b2b2b" stroke-width="1.3"/>
+<line x1="104" y1="218" x2="104" y2="342" stroke="#2b2b2b" stroke-width="1.3"/>
+<text x="440.0" y="387.0" text-anchor="middle" style="font-size:14.5px;fill:#111111;font-weight:600">任务结束后 (µs)</text>
+<line x1="279.0" y1="218" x2="279.0" y2="342" stroke="#555555" stroke-width="1.3" stroke-dasharray="4 3"/>
+<rect x="112.7" y="254.0" width="43.1" height="21" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.9" stroke-dasharray="4 3"/>
+<text x="134.2" y="269.0" text-anchor="middle" style="font-size:13px;fill:#111111;font-weight:600">≈31</text>
+<rect x="155.8" y="316.0" width="123.2" height="21" fill="#d5e3b8" stroke="#2b2b2b" stroke-width="0.9"/>
+<rect x="177.8" y="314.5" width="8" height="24" fill="#ffffff"/>
+<line x1="175.8" y1="339.0" x2="180.8" y2="314.0" stroke="#2b2b2b" stroke-width="1.2"/>
+<line x1="182.3" y1="339.0" x2="187.3" y2="314.0" stroke="#2b2b2b" stroke-width="1.2"/>
+<text x="233.4" y="331.0" text-anchor="middle" style="font-size:13px;fill:#111111;font-weight:600">1262</text>
+<rect x="279.0" y="285.0" width="27.9" height="21" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.9"/>
+<rect x="306.9" y="254.0" width="24.6" height="21" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.9"/>
+<rect x="331.5" y="254.0" width="16.0" height="21" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.9"/>
+<rect x="347.5" y="254.0" width="147.7" height="21" fill="#e7d9b8" stroke="#2b2b2b" stroke-width="0.9"/>
+<text x="421.3" y="269.0" text-anchor="middle" style="font-size:13px;fill:#111111;font-weight:600">106</text>
+<rect x="495.2" y="223.0" width="219.8" height="21" fill="#e7d9b8" stroke="#2b2b2b" stroke-width="0.9"/>
+<text x="605.1" y="238.0" text-anchor="middle" style="font-size:13px;fill:#111111;font-weight:600">157</text>
+<rect x="715.0" y="223.0" width="10.9" height="21" fill="#ffffff" stroke="#2b2b2b" stroke-width="0.9"/>
+<text x="733.9" y="238.0" text-anchor="start" style="font-size:13.5px;fill:#a5302e;font-weight:600">+319 µs</text>
+<foreignObject x="0" y="408" width="800" height="28"><div xmlns="http://www.w3.org/1999/xhtml" style="display:flex;justify-content:center;gap:42px;align-items:center;height:28px;font-family:Arial,'Helvetica Neue','PingFang SC',sans-serif;font-size:13.5px;color:#111111"><span style="display:flex;align-items:center;gap:7px"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="14" viewBox="0 0 20 14"><rect x="1" y="1.5" width="18" height="11" rx="1.5" fill="#ffffff" stroke="#2b2b2b" stroke-width="1" stroke-dasharray="3 2"/></svg><span>提交</span></span><span style="display:flex;align-items:center;gap:7px"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="14" viewBox="0 0 20 14"><rect x="1" y="1.5" width="18" height="11" rx="1.5" fill="#d5e3b8" stroke="#2b2b2b" stroke-width="1"/></svg><span>ANE 任务</span></span><span style="display:flex;align-items:center;gap:7px"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="14" viewBox="0 0 20 14"><rect x="1" y="1.5" width="18" height="11" rx="1.5" fill="#e7d9b8" stroke="#2b2b2b" stroke-width="1"/></svg><span>完成 / 返回</span></span><span style="display:flex;align-items:center;gap:7px"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="14" viewBox="0 0 20 14"><rect x="1" y="1.5" width="18" height="11" rx="1.5" fill="#ffffff" stroke="#2b2b2b" stroke-width="1"/></svg><span>其余</span></span></div></foreignObject>
 </svg>
